@@ -1,5 +1,5 @@
-import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import * as assert from "remix/assert"
+import { describe, it } from "remix/test"
 
 import {
   APPROVAL_TOOLS,
@@ -61,7 +61,7 @@ describe("describeCall (what the approval card shows)", () => {
     const text = describeCall(call("discord_ban_member", { user_id: A, reason: "spam" }, "Tidy up the channel"))
     assert.match(text, /ban member/)
     assert.match(text, new RegExp(A))
-    assert.doesNotMatch(text, /Tidy up/)
+    assert.ok(!/Tidy up/.test(text), text)
   })
 
   it("shows the exact URL and method for http_request", () => {

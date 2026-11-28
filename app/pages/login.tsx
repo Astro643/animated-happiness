@@ -11,12 +11,13 @@ export const meta: PageMeta = {
 
 export interface LoginPageProps {
   error?: string
+  email?: string
   next?: string
 }
 
 export function LoginPage(handle: Handle<LoginPageProps>) {
   return () => {
-    const { error, next } = handle.props
+    const { error, email, next } = handle.props
     return (
       <main class="auth-wrap">
         <section class="auth-hero">
@@ -43,7 +44,7 @@ export function LoginPage(handle: Handle<LoginPageProps>) {
             {next ? <input type="hidden" name="next" value={next} /> : null}
             <label>
               {"Email"}
-              <input name="email" type="email" required autoComplete="email" />
+              <input name="email" type="email" required autoComplete="email" defaultValue={email} />
             </label>
             <label>
               {"Password"}

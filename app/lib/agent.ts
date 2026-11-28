@@ -1,5 +1,5 @@
 import { decideNext, nextStepNote } from "./decide.ts";
-import { askModel, generateJson, MODELS } from "./gemini.ts";
+import { askModel, DECISION_FALLBACK_MODELS, generateJson, MODELS } from "./gemini.ts";
 import { knowledgeFacts } from "./knowledge.ts";
 import {
   AGENT_TOOL_GUIDE,
@@ -119,11 +119,11 @@ export async function generateAgentPlan(
 }
 
 // One agent turn, in two steps. The decision model only chooses what happens next (a tool, or the final answer),
-// and has no fallback models. The general agent model then writes that step. If the decision model is unavailable
-// or answers badly, the agent model decides for itself, so a turn never depends on the decision model.
+// with its own small fallback chain. The general agent model then writes that step. If every decision model is
+// unavailable or answers badly, the agent model decides for itself, so a turn never depends on them.
 export async function generateAgentTurn(messages: AgentMessage[]): Promise<AgentTurn> {
   const prompt = JSON.stringify({ conversation: messages });
-  const next = await decideNext(prompt, TOOL_NAMES, (p, s) => askModel(MODELS.decision, p, s));
+  const next = await decideNext(prompt, TOOL_NAMES, (p, s) => askModel(MODELS.decision, p, s, DECISION_FALLBACK_MODELS));
   const system = next ? `${AGENT_TURN_SYSTEM}\n\n${nextStepNote(next)}` : AGENT_TURN_SYSTEM;
   const response = parseAgentTurn(await generateJson<unknown>(MODELS.agent, prompt, system));
   if (!response) throw new Error(`Gemini ${MODELS.agent} returned an invalid agent turn`);

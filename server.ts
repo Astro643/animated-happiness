@@ -5,7 +5,7 @@ import { auth } from "./app/lib/auth.ts"
 import { registerDiscordCommands } from "./app/lib/discord.ts"
 import { verifyModels } from "./app/lib/gemini.ts"
 import { assertMailConfigured } from "./app/lib/mail.ts"
-import { expireTrials, initDb, purgeStale } from "./app/lib/db.ts"
+import { expireTrials, initDb, pool, purgeStale } from "./app/lib/db.ts"
 import { resumeRuns } from "./app/lib/runner.ts"
 import { assets } from "./app/assets.ts"
 import { router } from "./app/router.ts"
@@ -73,7 +73,7 @@ function shutdown() {
   // then cut whatever is left. Don't hang forever on stuck connections.
   setTimeout(() => server.closeAllConnections(), 8_000).unref()
   setTimeout(() => process.exit(1), 10_000).unref()
-  server.close(() => assets.close().finally(() => process.exit(0)))
+  server.close(() => Promise.allSettled([assets.close(), pool.end()]).finally(() => process.exit(0)))
 }
 
 process.on("SIGINT", shutdown)

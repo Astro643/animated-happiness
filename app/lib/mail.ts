@@ -1,9 +1,8 @@
 // Transactional email via Maileroo (https://maileroo.com). Env: MAILEROO_API_KEY
 // (a sending key from Domains → Sending Keys or an Application), MAILEROO_FROM
-// ("Name <addr@yourdomain>" — the domain MUST be verified in Maileroo; a bare
-// address on an unverified domain will be rejected). Both are REQUIRED: the
-// server refuses to start without them (assertMailConfigured, called from
-// server.ts), so email verification is always enforced.
+// ("Name <addr@domain>" — the domain MUST be verified in Maileroo). Both are
+// REQUIRED: the server refuses to start without them (assertMailConfigured,
+// called from server.ts), so email verification is always enforced.
 
 const API = "https://smtp.maileroo.com/api/v2/emails"
 

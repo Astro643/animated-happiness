@@ -1,6 +1,8 @@
+import { Frame } from "remix/component"
 import type { Handle, RemixNode } from "remix/component"
 
 import { inviteHref, supportHref, supportMail } from "../lib/site-config.ts"
+import { routes } from "../routes.ts"
 import { Logo } from "./logo.tsx"
 import { Console } from "./console.tsx"
 import { NavProgress } from "./nav-progress.tsx"
@@ -29,6 +31,22 @@ function FootLinks() {
       </nav>
       <p class="legal">© {String(new Date().getFullYear())} Controller. Not affiliated with or endorsed by Discord Inc.</p>
     </>
+  )
+}
+
+/**
+ * Live system status, loaded lazily: the page ships only the fallback, and the browser fetches the frame's HTML
+ * once this footer is near the viewport. Each footer (rail on desktop, stage on small screens) names its own frame;
+ * the one that is display:none never comes near the viewport, so it never loads.
+ */
+function StatusFrame(handle: Handle<{ name: string }>) {
+  return () => (
+    <Frame
+      name={handle.props.name}
+      src={routes.framesStatus.href()}
+      loading="lazy"
+      fallback={<div class="status-card pending">Checking status…</div>}
+    />
   )
 }
 
@@ -71,6 +89,7 @@ export function Layout(handle: Handle<LayoutProps>) {
             </div>
             <div class="rail-main">{rail ?? <DefaultRail />}</div>
             <div class="rail-foot">
+              <StatusFrame name="status-rail" />
               <FootLinks />
             </div>
           </aside>
@@ -86,6 +105,7 @@ export function Layout(handle: Handle<LayoutProps>) {
             <script>{NAV_SCRIPT}</script>
             <main id="main" class="content">{children}</main>
             <div class="stage-foot">
+              <StatusFrame name="status-stage" />
               <FootLinks />
             </div>
           </div>

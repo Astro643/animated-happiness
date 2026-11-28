@@ -423,6 +423,11 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let linking = false
   const cancelling = new Set<string>()
   const polledAt = new Map<string, number>()
+  // The dashboard's "Recent runs" frame is a separate server-rendered region; ask it to fetch fresh HTML whenever a
+  // run starts or changes status. A page without that frame has nothing mounted under the name, so this does nothing.
+  const reloadRuns = () => {
+    handle.frames.get("recent-runs")?.reload().catch(() => {})
+  }
 
   const refresh = () => handle.update()
   const draft = () => (mode === "chat" ? chatDraft : taskDraft)
@@ -616,6 +621,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         { id, prompt, ts: Date.now(), status: r.data.status || "processing", note: "" },
       ].slice(-MAX_ITEMS)
       save()
+      reloadRuns()
       if (fromChat) pushAssistant("Started. Progress and approvals are in the Task tab.", true)
       else setDraft("")
       say(fromChat ? "" : "Request started.")
@@ -680,7 +686,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     if (!text) return
     if (mode === "chat") {
       if (!chatBusy) sendChat(text)
-    } else if (!busy && !preview && discord.connected) {
+    } else if (!busy && !preview) {
       previewGoal(text, "task")
     }
   }
@@ -821,6 +827,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                 approval,
                 approvalPending: false,
               })
+              if (r.data.status !== item.status) reloadRuns()
             }
           } catch {}
         }),
@@ -1109,17 +1116,20 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         </div>
       )
     }
-    if (!discord.connected) return connectView()
     return (
       <>
-        <div class="cp-server">
-          <i class="cp-dot" aria-hidden="true" />
-          <span>Connected to</span>
-          <b>{discord.guild?.name || "your server"}</b>
-          <button type="button" mix={on("click", unlinkServer)}>
-            Disconnect
-          </button>
-        </div>
+        {discord.connected ? (
+          <div class="cp-server">
+            <i class="cp-dot" aria-hidden="true" />
+            <span>Connected to</span>
+            <b>{discord.guild?.name || "your server"}</b>
+            <button type="button" mix={on("click", unlinkServer)}>
+              Disconnect
+            </button>
+          </div>
+        ) : (
+          connectView()
+        )}
         {loaded && items.length > 0 ? (
           <>
             <p class="cp-label">Recent</p>
@@ -1134,7 +1144,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
 
   return () => {
     const needsAttention = items.some((item) => item.status === "awaiting_approval")
-    const showInput = mode === "chat" || (discordLoaded && discord.connected)
+    const showInput = mode === "chat" || discordLoaded
     const inputDisabled = mode === "chat" ? chatBusy : busy || Boolean(preview)
     const value = draft().trim()
     return (

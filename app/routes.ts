@@ -13,6 +13,8 @@ export const routes = route({
   discordUnlink: post("/api/controller/discord/unlink"),
   discordInteractions: post("/api/discord/interactions"),
   publicStatus: get("/api/public/status"),
+  framesStatus: get("/frames/status"),
+  framesRuns: get("/frames/runs"),
   healthz: get("/healthz"),
   loginView: get("/login"),
   loginSubmit: post("/login"),

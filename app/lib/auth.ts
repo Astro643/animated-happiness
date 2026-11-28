@@ -1,15 +1,8 @@
 import { betterAuth } from "better-auth"
 import { dash } from "@better-auth/infra"
-import { Pool } from "pg"
 
-import { DB_POOL_MAX } from "./db.ts"
+import { pool } from "./db.ts"
 import { escapeHtml, sendMail } from "./mail.ts"
-
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: DB_POOL_MAX,
-  idleTimeoutMillis: 20_000,
-})
 
 // Development falls back to a throwaway secret so the server still boots without env vars.
 // Production must set BETTER_AUTH_SECRET: signing sessions with a published default would let anyone forge one.

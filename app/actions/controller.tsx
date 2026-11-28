@@ -22,6 +22,9 @@ import { TermsPage, meta as termsMeta } from "../pages/terms.tsx"
 import { VerifyPage, meta as verifyMeta } from "../pages/verify.tsx"
 import { Document } from "./document.tsx"
 import { handleDiscordInteraction } from "../lib/discord.ts"
+import { ForgotForm, LoginForm, PlanForm, ResetPasswordForm, SignupForm, parseSafe, restoredText } from "../lib/forms.ts"
+import { RecentRuns } from "../ui/recent-runs.tsx"
+import { StatusCard } from "../ui/status-card.tsx"
 import { clientIp } from "../lib/net.ts"
 import * as serverActions from "./server.tsx"
 
@@ -126,6 +129,15 @@ export default createController(routes, {
     async publicStatus(context) {
       return serverActions.publicStatus()
     },
+    // Fragments for <Frame>: no Document shell, just the region the frame swaps in.
+    async framesStatus(context) {
+      return context.render(<StatusCard status={await serverActions.systemStatus()} />)
+    },
+    async framesRuns(context) {
+      const runs = await serverActions.recentRunsFor(context.request)
+      if (runs instanceof Response) return runs
+      return context.render(<RecentRuns runs={runs} />)
+    },
     async loginView(context) {
       const user = await requireUser(context.request)
       if (user) return redirect(postAuthPath(user), 303)
@@ -138,17 +150,17 @@ export default createController(routes, {
     },
     async loginSubmit(context) {
       const form = await context.request.formData()
-      const email = String(form.get("email") ?? "").trim().toLowerCase()
-      const password = String(form.get("password") ?? "")
+      const parsed = parseSafe(LoginForm, form)
       const next = safeNext(form.get("next"))
-      if (!email || !password) {
+      if (!parsed.success) {
         return context.render(
           <Document meta={loginMeta}>
-            <LoginPage error={"Enter your email and password."} next={nextParam(next)} />
+            <LoginPage error={"Enter your email and password."} email={restoredText(parsed, "email")} next={nextParam(next)} />
           </Document>,
           { status: 400 },
         )
       }
+      const { email, password } = parsed.value
       try {
         const result = await auth.api.signInEmail({
           body: { email, password },
@@ -161,7 +173,7 @@ export default createController(routes, {
         console.error("[auth] login failed:", error)
         return context.render(
           <Document meta={loginMeta}>
-            <LoginPage error={authError(error, "Invalid email or password.")} next={nextParam(next)} />
+            <LoginPage error={authError(error, "Invalid email or password.")} email={email} next={nextParam(next)} />
           </Document>,
           { status: 401 },
         )
@@ -179,17 +191,17 @@ export default createController(routes, {
     },
     async signupSubmit(context) {
       const form = await context.request.formData()
-      const email = String(form.get("email") ?? "").trim().toLowerCase()
-      const password = String(form.get("password") ?? "")
+      const parsed = parseSafe(SignupForm, form)
       const next = safeNext(form.get("next"))
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8) {
+      if (!parsed.success) {
         return context.render(
           <Document meta={signupMeta}>
-            <SignupPage error={"Enter a valid email and an 8+ character password."} next={nextParam(next)} />
+            <SignupPage error={"Enter a valid email and an 8+ character password."} email={restoredText(parsed, "email")} next={nextParam(next)} />
           </Document>,
           { status: 400 },
         )
       }
+      const { email, password } = parsed.value
       const ip = clientIp(context.request)
       try {
         if (!(await signupIpAllowed(ip))) {
@@ -245,8 +257,7 @@ export default createController(routes, {
     async planSubmit(context) {
       const user = await requireUser(context.request)
       if (!user) return redirect("/login", 303)
-      const form = await context.request.formData()
-      const plan = String(form.get("plan") ?? "")
+      const parsed = parseSafe(PlanForm, await context.request.formData())
       const current = effectivePlan(user)
       const renderError = (error: string, status = 400) =>
         context.render(
@@ -255,9 +266,10 @@ export default createController(routes, {
           </Document>,
           { status },
         )
-      if (plan !== "trial" && plan !== "free") {
+      if (!parsed.success) {
         return renderError("That plan is not available yet.")
       }
+      const plan = parsed.value.plan
       if (plan === "trial" && !canClaimTrial(user)) {
         return renderError("Your trial has already been used — the Free plan is still available.")
       }
@@ -314,12 +326,11 @@ export default createController(routes, {
       )
     },
     async forgotSubmit(context) {
-      const form = await context.request.formData()
-      const email = String(form.get("email") ?? "").trim().toLowerCase()
-      if (email) {
+      const parsed = parseSafe(ForgotForm, await context.request.formData())
+      if (parsed.success) {
         try {
           await auth.api.requestPasswordReset({
-            body: { email, redirectTo: "/reset-password" },
+            body: { email: parsed.value.email, redirectTo: "/reset-password" },
           })
         } catch (error) {
           console.error("[auth] password reset request failed:", error)
@@ -342,8 +353,8 @@ export default createController(routes, {
     },
     async resetPasswordSubmit(context) {
       const form = await context.request.formData()
+      const parsed = parseSafe(ResetPasswordForm, form)
       const token = String(form.get("token") ?? "")
-      const password = String(form.get("password") ?? "")
       const fail = (error: string) =>
         context.render(
           <Document meta={resetPasswordMeta}>
@@ -351,12 +362,12 @@ export default createController(routes, {
           </Document>,
           { status: 400 },
         )
-      if (!token || password.length < 8) {
+      if (!parsed.success) {
         return fail("This reset link is invalid. Request a new one.")
       }
       try {
         await auth.api.resetPassword({
-          body: { newPassword: password, token },
+          body: { newPassword: parsed.value.password, token: parsed.value.token },
         })
         return context.render(
           <Document meta={resetPasswordMeta}>

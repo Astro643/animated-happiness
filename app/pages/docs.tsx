@@ -1,5 +1,6 @@
 import type { PageMeta } from "../lib/page.ts"
 import { Layout } from "../ui/chrome.tsx"
+import { DocSpy } from "../ui/doc-spy.tsx"
 
 export const meta: PageMeta = {
   title: "Docs · Controller",
@@ -33,6 +34,7 @@ export function DocsPage() {
         </ul>
       </div>
 
+      <DocSpy />
       <div class="prose">
         <h2 id="getting-started">Getting started</h2>
         <p>

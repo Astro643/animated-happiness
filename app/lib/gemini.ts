@@ -16,8 +16,16 @@ export const MODELS = {
   support: process.env.MODEL_SUPPORT ?? "gemini-flash-latest",
 } as const;
 
+// Agent chain: primary model first, then these in order.
 const FALLBACK_MODELS = [
   "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+] as const;
+
+// The decision model gets its own small chain: if it can't answer, a lite model
+// decides instead of falling all the way back to the agent model deciding alone.
+export const DECISION_FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-flash-lite-latest",
 ] as const;
@@ -117,11 +125,20 @@ export async function generateJson<T>(model: string, prompt: string, system: str
   return JSON.parse(text) as T;
 }
 
-// Asks exactly one model, with no fallback chain, and returns its plain text. The decision model is only ever
-// used this way: a specialist that chooses between options must never be asked to write, and the general
-// fallback models must never be swapped in to answer for it.
-export async function askModel(model: string, prompt: string, system: string): Promise<string> {
-  return callModel(model, prompt, system, false);
+// Asks one model (then any fallbacks, in order) and returns its plain text, without JSON mode. Used by the
+// decision model, which only chooses between options: it must never be asked to write, so it never uses the
+// agent fallback chain — only DECISION_FALLBACK_MODELS.
+export async function askModel(model: string, prompt: string, system: string, fallbacks: readonly string[] = []): Promise<string> {
+  let lastError: unknown;
+  for (const candidate of [model, ...fallbacks]) {
+    try {
+      return await callModel(candidate, prompt, system, false);
+    } catch (error) {
+      lastError = error;
+      console.error(`Model ${candidate} failed:`, error);
+    }
+  }
+  throw lastError;
 }
 
 // Google renames and retires models, so the names above are checked against what this API key can actually use,
@@ -145,7 +162,7 @@ export async function verifyModels() {
       if (!data.nextPageToken) break;
       pageToken = data.nextPageToken;
     }
-    const wanted = [...new Set<string>([...Object.values(MODELS), ...FALLBACK_MODELS, SUPPORT_FALLBACK])];
+    const wanted = [...new Set<string>([...Object.values(MODELS), ...FALLBACK_MODELS, ...DECISION_FALLBACK_MODELS, SUPPORT_FALLBACK])];
     const missing = wanted.filter((model) => !available.has(model));
     if (missing.length) {
       console.warn(

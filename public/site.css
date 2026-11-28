@@ -316,3 +316,21 @@ details .ans p+p{margin-top:10px}
 .tier-current{border-color:var(--ink)}
 .tier-badge{font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--canvas);background:var(--ink);padding:6px 10px;border-radius:999px;white-space:nowrap}
 .dash-meta{display:flex;flex-direction:column;gap:6px;margin:18px 0}
+
+/* Frames: system status (footer) and recent runs (dashboard) */
+.status-card{font:400 13px/1.45 var(--mono);color:var(--muted);letter-spacing:.01em}
+.status-card .status-line{margin:0;display:flex;align-items:center;gap:8px}
+.status-dot{flex:none;width:8px;height:8px;border-radius:50%;border:1px solid var(--ink);background:transparent}
+.status-card.ok .status-dot{background:var(--ink)}
+.status-card.pending{color:var(--faint);min-height:1.45em}
+.status-issues{margin:6px 0 0;padding:0;list-style:none;color:var(--faint)}
+.runs{margin:36px 0 0;max-width:680px}
+.runs-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.runs-head h2{margin:0;margin-right:auto;font-size:18px}
+.runs-head form{margin:0}
+.runs-state{min-width:8ch;font:400 12.5px var(--mono);color:var(--faint)}
+.runs-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--border)}
+.runs-list li{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--border)}
+.run-prompt{font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.run-meta{font:400 12.5px var(--mono);color:var(--faint)}
+.runs-empty{margin:0;color:var(--faint);font-size:14px}

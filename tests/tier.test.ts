@@ -1,5 +1,5 @@
-import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import * as assert from "remix/assert"
+import { describe, it } from "remix/test"
 
 import { canClaimTrial, effectivePlan, TRIAL_DAYS } from "../app/lib/tier.ts"
 

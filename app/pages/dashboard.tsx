@@ -1,7 +1,10 @@
+import { Frame } from "remix/component"
 import type { Handle } from "remix/component"
 
 import type { PageMeta } from "../lib/page.ts"
+import { routes } from "../routes.ts"
 import { Layout } from "../ui/chrome.tsx"
+import { RefreshFrame } from "../ui/refresh-frame.tsx"
 import { SubmitButton } from "../ui/submit-button.tsx"
 
 export const meta: PageMeta = {
@@ -47,6 +50,30 @@ export function DashboardPage(handle: Handle<DashboardPageProps>) {
             {"Tip: press ⌘K / Ctrl+K anywhere to open the console."}
           </p>
         </div>
+        <section class="runs" aria-labelledby="runs-title">
+          <div class="runs-head">
+            <h2 id="runs-title">{"Recent runs"}</h2>
+            <RefreshFrame frame="recent-runs" />
+            {/* A GET form that reloads only the named frame. data-rmx-src is the frame's request URL; the action stays
+                /dashboard, so the address bar does too, and with scripts off the form simply reloads the page. */}
+            <form
+              method="get"
+              action={routes.dashboard.href()}
+              data-rmx-target="recent-runs"
+              data-rmx-src={routes.framesRuns.href()}
+              data-rmx-history="replace"
+              data-rmx-reset-scroll="manual"
+              data-rmx-reset-focus="manual"
+            >
+              <SubmitButton buttonClass="btn btn-sm" label="Refresh" pendingLabel="Refreshing…" />
+            </form>
+          </div>
+          <Frame
+            name="recent-runs"
+            src={routes.framesRuns.href()}
+            fallback={<p class="runs-empty">{"Loading recent runs…"}</p>}
+          />
+        </section>
         <form method="post" action="/logout" class="dash-out">
           <SubmitButton buttonClass="btn btn-sm" label="Sign out" pendingLabel="Signing out…" />
         </form>

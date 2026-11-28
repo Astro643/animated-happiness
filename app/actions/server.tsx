@@ -3,7 +3,6 @@ import { readLimitedText, windowLimiter } from "../lib/net.ts"
 import { auth } from "../lib/auth.ts"
 import { mailConfigured } from "../lib/mail.ts"
 import { dailyRunLimit, effectivePlan, planKind } from "../lib/tier.ts"
-import { sql } from "../lib/db.ts"
 import { ping } from "../lib/store.ts"
 import { generateAgentPlan, parseAgentPlanInput } from "../lib/agent.ts"
 import { announceLink, discordConfigured, fetchBotGuild, inviteUrl, normalizeCode } from "../lib/discord.ts"
@@ -17,6 +16,7 @@ import {
   deleteDiscordConnection,
   discordLinkFor,
   getRun,
+  listRecentRuns,
   OPERATOR_USER_ID,
   peekLinkCode,
   requestRunCancel,
@@ -25,6 +25,8 @@ import {
   type RunRow,
 } from "../lib/db.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
+import { toRunSummary } from "../lib/frames.ts"
+import type { RunSummary, SystemStatus } from "../lib/frames.ts"
 
 const MAX_PROMPT = 5000
 const MAX_HISTORY = 8
@@ -303,41 +305,67 @@ export async function approveRun(context: { request: Request; params: { id: stri
   }
 }
 
-export async function publicStatus() {
-  const check = async (p: Promise<unknown>) => {
+const STATUS_TTL_MS = 60_000
+let statusCache: { at: number; value: SystemStatus } | null = null
+let statusInFlight: Promise<SystemStatus> | null = null
+
+// Probes Postgres, so it is memoized: the status frame in the page footer renders it for every visitor, and each
+// database query is billed. One probe per minute serves everyone.
+export async function systemStatus(): Promise<SystemStatus> {
+  if (statusCache && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value
+  statusInFlight ??= (async () => {
+    let dbUp = true
     try {
-      await p
-      return true
+      await ping()
     } catch {
-      return false
+      dbUp = false
     }
-  }
-  const [storeUp, dbUp] = await Promise.all([check(ping()), check(sql`SELECT 1`)])
-  const keys = keyCount()
-  const components = [
-    {
-      name: "Agent store",
-      detail: storeUp ? "Postgres goal store reachable" : "Postgres goal store unreachable",
-      status: storeUp ? "operational" : "outage",
-    },
-    {
-      name: "Database",
-      detail: dbUp ? "Postgres reachable" : "Postgres unreachable",
-      status: dbUp ? "operational" : "outage",
-    },
-    {
-      name: "AI models",
-      detail: keys > 0 ? `${keys} Gemini key${keys === 1 ? "" : "s"} configured` : "No Gemini API key configured",
-      status: keys > 0 ? "operational" : "outage",
-    },
-  ]
-  const ok = storeUp && dbUp && keys > 0
+    const keys = keyCount()
+    const ok = dbUp && keys > 0
+    const value: SystemStatus = {
+      overall: ok ? "operational" : "degraded",
+      label: ok ? "All systems operational" : "Degraded — some services are impaired",
+      updated: new Date().toISOString(),
+      components: [
+        {
+          name: "Agent store",
+          detail: dbUp ? "Postgres goal store reachable" : "Postgres goal store unreachable",
+          status: dbUp ? "operational" : "outage",
+        },
+        {
+          name: "Database",
+          detail: dbUp ? "Postgres reachable" : "Postgres unreachable",
+          status: dbUp ? "operational" : "outage",
+        },
+        {
+          name: "AI models",
+          detail: keys > 0 ? `${keys} Gemini key${keys === 1 ? "" : "s"} configured` : "No Gemini API key configured",
+          status: keys > 0 ? "operational" : "outage",
+        },
+      ],
+    }
+    statusCache = { at: Date.now(), value }
+    return value
+  })().finally(() => {
+    statusInFlight = null
+  })
+  return statusInFlight
+}
+
+// The signed-in user's recent runs for the dashboard frame. The operator's bearer key has no run history of its own.
+export async function recentRunsFor(request: Request): Promise<RunSummary[] | Response> {
+  const actor = await actorOrDeny(request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return []
+  return (await listRecentRuns(actor.id)).map(toRunSummary)
+}
+
+export async function publicStatus() {
+  const status = await systemStatus()
+  const ok = status.overall === "operational"
   return Response.json({
-    overall: ok ? "operational" : "degraded",
-    label: ok ? "All systems operational" : "Degraded — some services are impaired",
-    updated: new Date().toISOString(),
-    components,
-    status: ok ? "operational" : "degraded",
+    ...status,
+    status: status.overall,
     message: ok ? "All systems operational" : "Degraded — a backend dependency is unavailable",
   })
 }

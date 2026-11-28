@@ -18,15 +18,24 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   Remix 3.3 navigation events (`rmx:navigation`, `event.finished`): `submit-button.tsx` shows pending UI on every form's
   submit button, and `nav-progress.tsx` (mounted in `Layout`) shows a top progress bar for any link, form or Back/Forward
   navigation. Both degrade to plain buttons/no bar without scripts.
+  Frames (`<Frame>`, Remix 3.3): the footer's system status is a lazy, named frame (`/frames/status`, memoized 60s because
+  each DB probe is billed); the dashboard's "Recent runs" is a named frame (`/frames/runs`) that the Console reloads
+  through `handle.frames.get("recent-runs")?.reload()` when a run starts or changes, that a GET form refreshes with
+  `data-rmx-target`/`data-rmx-src`, and that `refresh-frame.tsx` follows via its `reloadStart` event. `doc-spy.tsx` keeps
+  the docs `#section` in the URL with `updateUrl()`. `app/actions/public/entry.ts` passes `run()` a `resolveFrame` built on
+  `defaultResolveFrame`: Back/Forward to public pages reads the HTTP cache (`force-cache`, which is what lets Safari restore
+  the scroll position) and page navigations cross-fade with a view transition. Only the pages in `PUBLIC_PAGES` may be
+  replayed from cache; anything that depends on the signed-in user must not be added there.
   Console opens via `[data-open-console]` links or ⌘K;
   `/dashboard` requires a session with `user.plan` and auto-opens it.
-- Auth: Better Auth (`app/lib/auth.ts`) — email+password, Postgres via `pg`
-  Pool, `dash()` infra plugin for analytics. Email verification is sent after
+- Auth: Better Auth (`app/lib/auth.ts`) — email+password, Postgres via the shared `pg`
+  Pool (`pool` in `app/lib/db.ts`), `dash()` infra plugin for analytics. Email verification is sent after
   plan selection (Maileroo, `app/lib/mail.ts`) and enforced on dashboard + API.
   `MAILEROO_API_KEY`/`MAILEROO_FROM` are required: `server.ts` calls `assertMailConfigured()` and crashes at startup without them; `/forgot` + `/reset-password`
   handle password resets via emailed links. Signup is rate-limited to 3/IP/24h
   (`signup_attempts` table; only an HMAC of the IP is stored and rows are purged after 24h). Login/signup/plan/verify/forgot are native form
-  posts; handler mounted at `/api/auth/*` in `server.ts`.
+  posts parsed with `remix/data-schema/experimental/form` (`app/lib/forms.ts`, the only file that touches that
+  experimental export; failures restore the typed email but never a password); handler mounted at `/api/auth/*` in `server.ts`.
 - Tiers (`app/lib/tier.ts`): trial = full access for 30 days (`trialEndsAt`,
   latched `trialUsed` — once per account), free = core toolsets incl.
   `sandbox_exec` (30s cap, egress limited to registries/code hosts via
@@ -42,8 +51,12 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   the retired shell-plan path are closed as failed). Destructive Discord tools and
   non-GET `http_request` calls pause for approval (`awaiting_approval` +
   `approval_token`).
-- Storage: Prisma Postgres via `postgres` (postgres.js, `prepare: false` because the pooled host is
-  PgBouncer in transaction mode; Better Auth uses its own `pg` Pool; both sized by `DB_POOL_MAX`) — `app/lib/db.ts`
+- Storage: Prisma Postgres via `remix/data-table` (`createPostgresDatabase(pool)`, table definitions in
+  `app/data/tables.ts`) on one `pg` Pool shared with Better Auth and sized by `DB_POOL_MAX`; the pooled host is PgBouncer
+  in transaction mode. Raw `sql` stays where the builder does not reach (`now()` arithmetic, `ON CONFLICT`, `DELETE ...
+  RETURNING`, DDL). `db.migrate()` is not used on purpose: its runner takes a session-level advisory lock, which
+  transaction pooling cannot keep on one backend, so `initDb` is idempotent DDL. Better Auth's tables are queried with
+  raw SQL (reserved word `"user"`, camelCase columns) — `app/lib/db.ts`
   (`runs`, Better Auth tables, `goal_kv`, `signup_attempts`) and
   `app/lib/store.ts` (kv). `purgeStale()` runs hourly + at boot: expired
   sessions/verification rows and finished runs older than 30 days.
@@ -72,7 +85,9 @@ not query the database because Prisma Postgres bills per query).
 - Discord tools get their guild from the run owner's connection (`guildForUser` in `runner.ts`), looked up before every
   Discord call. `DISCORD_GUILD_ID` is only the fallback for the operator bearer key.
 - Console has two modes: Chat (`/api/controller/chat`; when it proposes a task the plan card appears inline in the chat
-  with Run/Cancel) and Task (connect card, task history, approvals, and the same plan card for tasks typed there).
+  with Run/Cancel) and Task (task history, approvals, and the same plan card for tasks typed there). Tasks do NOT require
+  a linked server — the connect card is shown inside Task as a section when Discord isn't linked, and the plan prompt
+  tells the model to avoid discord_* tools until one is (`discordConnected` in `agentPreview`).
 
 ## Security notes
 - Approval cards are built by `describeCall()` from the real tool + arguments, never from the model's `label`.
@@ -83,7 +98,8 @@ not query the database because Prisma Postgres bills per query).
   (`readLimitedText`). State-changing `/api/controller/*` calls must be same-origin (router.ts).
 
 ## Tests
-- `npm test` runs `tests/**/*.test.ts` with Node's built-in runner (no extra dependencies, no database, no network).
+- `npm test` runs `remix test --type server` over `tests/**/*.test.ts` (`remix/test` + `remix/assert`), then Node's built-in runner over
+  `tests/**/*.node-test.ts`: those five files lean on `node:test`'s global `mock` and fake timers and have not been ported. No database, no network.
   CI (`.github/workflows/ci.yml`) runs `typecheck` and `test` on every push.
 - They cover the security-critical pure logic: approval rules and approval-card text, Discord tool → API request
   building (and that IDs can't alter the path), private-address blocking, Discord signature checks and the `/link`
@@ -92,10 +108,12 @@ not query the database because Prisma Postgres bills per query).
   pass the database in (`LinkCodeStore`) instead of importing it.
 
 ## Models
-- `MODELS.decision` (gemini-decision-1) only *chooses* (next tool or `final`); it never writes and has no fallback models
-  (`askModel`, `decide.ts`). `MODELS.agent` writes each step and the plan, with the normal fallback chain. If the decision
-  model is down or answers with anything but an option, the agent model decides for itself. Startup logs any configured
-  model your key cannot see (`verifyModels`).
+- `MODELS.decision` (gemini-decision-1) only *chooses* (next tool or `final`); it never writes. Its fallback chain is
+  `DECISION_FALLBACK_MODELS` (gemini-3.5-flash-lite → gemini-flash-lite-latest) via `askModel` (`decide.ts`) — never the
+  agent chain. `MODELS.agent` writes each step and the plan; its chain is the primary model → `FALLBACK_MODELS`
+  (gemini-3.8-flash → gemini-3.5-flash-lite → gemini-3.1-flash-lite). If every decision model is down or answers with
+  anything but an option, the agent model decides for itself. Startup logs any configured model your key cannot see
+  (`verifyModels`).
 
 ## Shared sandbox and usage caps
 - The provider allows one sandbox at a time (`SANDBOX_SLOTS`), so runs take turns (`sandbox-gate.ts`): each run keeps its
