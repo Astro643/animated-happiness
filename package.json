@@ -23,6 +23,10 @@
     "remix": "^3.3.0",
     "steel-sdk": "^0.23.0"
   },
+  "optionalDependencies": {
+    "@superradcompany/microsandbox-linux-x64-gnu": "0.8.2",
+    "@superradcompany/microsandbox-win32-x64-msvc": "0.8.2"
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
