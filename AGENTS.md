@@ -62,7 +62,9 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   sessions/verification rows and finished runs older than 30 days.
 - Execution: microsandbox microVM per run (`app/lib/box.ts`, managed cloud via
   `MSB_API_KEY`+`MSB_BACKEND=remote`); sandbox name persisted in `goal_kv` for
-  crash resume. `sandbox_browse` uses steel.dev sessions (`STEEL_API_KEY`,
+  crash resume. Sandboxes are ephemeral by default (`MSB_EPHEMERAL`, required on
+  the provider's Free plan) with `MSB_IDLE_TIMEOUT_SECONDS`/`MSB_MAX_DURATION_SECONDS`
+  provider-side backstops. `sandbox_browse` uses steel.dev sessions (`STEEL_API_KEY`,
   high-level commands API — no Playwright needed); `sandbox_exec` runs shell
   commands in the same microVM (all plans; Free boxes are created with a deny-by-default egress policy). The box holds no secrets.
 - Bot-facing JSON API also accepts `Authorization: Bearer $AGENT_API_KEY`.

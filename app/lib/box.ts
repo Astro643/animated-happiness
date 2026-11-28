@@ -89,6 +89,12 @@ async function getOrCreateBox(runId: string, opts?: BoxOptions): Promise<RunBox>
     .image(process.env.MSB_IMAGE ?? "node:22-bookworm")
     .cpus(1)
     .memory(1024)
+    // The provider's Free plan only allows ephemeral sandboxes; they are removed when the VM stops.
+    // MSB_EPHEMERAL=0 opts back into persistent sandboxes on plans that allow them.
+    .ephemeral(process.env.MSB_EPHEMERAL !== "0")
+    // Backstops so a crashed process cannot leak a running sandbox: the provider reaps it.
+    .idleTimeoutSeconds(intFromEnv("MSB_IDLE_TIMEOUT_SECONDS", 300))
+    .maxDurationSeconds(intFromEnv("MSB_MAX_DURATION_SECONDS", 900))
     .labels({ app: "controller", run: runId.slice(0, 8) })
   if (opts?.restrictEgress) builder = builder.network((n) => n.policy(restrictedNetworkPolicy()))
 
