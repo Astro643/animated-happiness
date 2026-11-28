@@ -5,6 +5,7 @@ import {
   AGENT_TOOL_GUIDE,
   MAX_TOOL_CALLS,
   parseAgentToolCall,
+  PREMIUM_TOOLS,
   TOOL_NAMES,
   type AgentToolCall,
 } from "./agent-tools.ts";
@@ -107,13 +108,21 @@ async function generateValidated<T>(
 
 const NO_DISCORD_NOTE = `\n\nNo Discord server is connected for this user, so never plan discord_* tools. If the request needs Discord, return an answer telling them to open the Task tab, run /link in their server and enter the code it gives them.`;
 
+const PLAN_NOTE = (plan?: "free" | "full") =>
+  plan === undefined
+    ? ""
+    : plan === "free"
+    ? `\n\nThis user is on the Free plan: sandbox_browse is not available to them — never plan it. If the request needs browser automation, return an answer explaining that it requires the Trial plan and they can switch plans on the plan page. sandbox_exec works but is limited to 30-second commands that can only reach package registries and code hosts.`
+    : `\n\nThis user has full tool access: every tool is available, including sandbox_browse. Do not claim any tool is plan-restricted.`;
+
 export async function generateAgentPlan(
   prompt: string,
-  opts?: { discordConnected?: boolean },
+  opts?: { discordConnected?: boolean; plan?: "free" | "full" },
 ): Promise<AgentPlan | { type: "answer"; answer: string }> {
   if (!prompt.trim() || prompt.length > 5000) throw new Error("prompt must be between 1 and 5000 characters");
   const request = JSON.stringify({ prompt });
-  const system = opts?.discordConnected === false ? AGENT_PLAN_SYSTEM + NO_DISCORD_NOTE : AGENT_PLAN_SYSTEM;
+  let system = AGENT_PLAN_SYSTEM + PLAN_NOTE(opts?.plan);
+  if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
   const response = await generateValidated(request, system, parseAgentPlan);
   return response.type === "plan" ? { ...response, prompt } : response;
 }
@@ -121,10 +130,15 @@ export async function generateAgentPlan(
 // One agent turn, in two steps. The decision model only chooses what happens next (a tool, or the final answer),
 // with its own small fallback chain. The general agent model then writes that step. If every decision model is
 // unavailable or answers badly, the agent model decides for itself, so a turn never depends on them.
-export async function generateAgentTurn(messages: AgentMessage[]): Promise<AgentTurn> {
+export async function generateAgentTurn(
+  messages: AgentMessage[],
+  opts?: { plan?: "free" | "full" },
+): Promise<AgentTurn> {
   const prompt = JSON.stringify({ conversation: messages });
-  const next = await decideNext(prompt, TOOL_NAMES, (p, s) => askModel(MODELS.decision, p, s, DECISION_FALLBACK_MODELS));
-  const system = next ? `${AGENT_TURN_SYSTEM}\n\n${nextStepNote(next)}` : AGENT_TURN_SYSTEM;
+  const options = opts?.plan === "free" ? TOOL_NAMES.filter((name) => !PREMIUM_TOOLS.has(name)) : TOOL_NAMES;
+  const next = await decideNext(prompt, options, (p, s) => askModel(MODELS.decision, p, s, DECISION_FALLBACK_MODELS));
+  let system = AGENT_TURN_SYSTEM + PLAN_NOTE(opts?.plan);
+  if (next) system += `\n\n${nextStepNote(next)}`;
   const response = parseAgentTurn(await generateJson<unknown>(MODELS.agent, prompt, system));
   if (!response) throw new Error(`Gemini ${MODELS.agent} returned an invalid agent turn`);
   return response;

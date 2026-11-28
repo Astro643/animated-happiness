@@ -197,7 +197,9 @@ async function runAgent(runId: string) {
 
       let call = state.queue.shift() ?? null
       if (!call) {
-        const turn = await generateAgentTurn(state.messages)
+        const turn = await generateAgentTurn(state.messages, {
+          plan: tier === "free" ? "free" : "full",
+        })
         if (turn.type === "final") {
           state.answer = turn.answer
           break
