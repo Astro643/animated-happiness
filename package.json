@@ -1,0 +1,31 @@
+{
+  "name": "controller",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.13.0",
+  "scripts": {
+    "dev": "cross-env NODE_ENV=development node --watch --import remix/node-tsx server.ts",
+    "start": "cross-env NODE_ENV=production node --import remix/node-tsx server.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/**/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=24.3.0"
+  },
+  "dependencies": {
+    "@better-auth/infra": "^0.4.31",
+    "better-auth": "^1.7.27",
+    "microsandbox": "^0.8.2",
+    "pg": "^8.23.1",
+    "postgres": "^4.1.1",
+    "remix": "^3.3.0",
+    "steel-sdk": "^0.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "cross-env": "^10.1.0",
+    "typescript": "^5.8.3"
+  }
+}
