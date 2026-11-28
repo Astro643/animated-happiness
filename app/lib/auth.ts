@@ -23,6 +23,13 @@ export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL,
   secret: secret ?? "dev-only-insecure-secret-do-not-use-in-prod",
   database: pool,
+  advanced: {
+    ipAddress: {
+      // Same trust order as clientIp() in net.ts: Cloudflare's header wins,
+      // then true-client-ip, then the proxy-appended X-Forwarded-For chain.
+      ipAddressHeaders: ["cf-connecting-ip", "true-client-ip", "x-forwarded-for"],
+    },
+  },
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,

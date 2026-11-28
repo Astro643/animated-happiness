@@ -34,8 +34,8 @@ function parseFrom(value: string): { address: string; display_name?: string } {
 }
 
 export async function sendMail(opts: { to: string; subject: string; html: string; text?: string }) {
-  const key = process.env.MAILEROO_API_KEY
-  const from = process.env.MAILEROO_FROM
+  const key = process.env.MAILEROO_API_KEY?.trim()
+  const from = process.env.MAILEROO_FROM?.trim()
   if (!key || !from) {
     console.warn(`[mail] MAILEROO_API_KEY/MAILEROO_FROM not set — skipping "${opts.subject}" to ${opts.to}`)
     return false
