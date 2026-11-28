@@ -387,6 +387,9 @@ async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: stri
     return { ok: false, output: "The browser is busy — too many browsing tasks are running. Try again in a minute." };
   }
   const touch = () => steelGate.touch(runId);
+  // A browse call runs several command batches and can take minutes; pause
+  // idle eviction for its duration so the session is not released mid-call.
+  steelGate.beginActivity(runId);
 
   try {
     const client = steelClient();
@@ -476,6 +479,8 @@ async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: stri
   } catch (error) {
     steelSessions.delete(runId);
     return { ok: false, output: clip(`Browser failed: ${String((error as Error)?.message ?? error)}`, 2000) };
+  } finally {
+    steelGate.endActivity(runId);
   }
 }
 

@@ -165,6 +165,29 @@ describe("SandboxGate", () => {
     assert.equal(carol, true)
   })
 
+  it("does not evict a run while a command is in flight, then idles normally after", async () => {
+    const gate = make()
+    await gate.acquire("r1", "alice")
+    gate.beginActivity("r1")
+    let bob: boolean | undefined
+    void gate.acquire("r2", "bob").then((g) => (bob = g))
+    mock.timers.tick(200_000) // a long command: past idle AND max-hold limits
+    await flush()
+    assert.deepEqual(evicted, [], "the sandbox must survive the command")
+    assert.equal(gate.touch("r1"), true, "a command in flight is never evicted for max hold")
+    gate.endActivity("r1")
+    mock.timers.tick(30_001)
+    await flush()
+    assert.deepEqual(evicted, ["r1"], "once the command ends the idle countdown resumes")
+  })
+
+  it("ignores begin/end activity for runs it does not hold", async () => {
+    const gate = make()
+    gate.beginActivity("nope")
+    gate.endActivity("nope")
+    assert.equal(await gate.acquire("r1", "alice"), true)
+  })
+
   it("ignores touch and release for runs it does not know", () => {
     const gate = make()
     assert.equal(gate.touch("nope"), false)

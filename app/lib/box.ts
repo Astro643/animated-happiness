@@ -172,8 +172,17 @@ export async function execInRunBox(
   }
   const started = Date.now()
   try {
-    const box = await getOrCreateBox(runId, { restrictEgress: plan === "free" })
-    const result = await runBoxCommand(box, command, timeoutMs)
+    // Creating the VM and running the command can take minutes; the gate must
+    // not treat that as idleness and evict the sandbox mid-command.
+    sandboxGate.beginActivity(runId)
+    let box: RunBox
+    let result: BoxRunResult
+    try {
+      box = await getOrCreateBox(runId, { restrictEgress: plan === "free" })
+      result = await runBoxCommand(box, command, timeoutMs)
+    } finally {
+      sandboxGate.endActivity(runId)
+    }
     return box.reset
       ? { ...result, output: `[A fresh sandbox was started because the previous one was reclaimed; files from earlier commands are gone.]\n${result.output}` }
       : result

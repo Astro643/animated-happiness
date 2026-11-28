@@ -32,6 +32,7 @@ export class SandboxGate {
   private waiters: Waiter[] = []
   private served = new Map<string, number>() // person -> order of their most recent turn
   private turn = 0
+  private busy = new Set<string>() // runs with a command in flight: never idle, never evicted mid-command
 
   private opts: GateOptions
 
@@ -73,6 +74,7 @@ export class SandboxGate {
   touch(runId: string): boolean {
     const holder = this.holders.get(runId)
     if (!holder || holder.evicting) return false
+    if (this.busy.has(runId)) return true // a command is running: it is not idle and must not be evicted
     if (Date.now() - holder.since > this.opts.maxHoldMs && this.waiters.length > 0) {
       void this.evict(runId)
       return false
@@ -82,8 +84,25 @@ export class SandboxGate {
     return true
   }
 
+  // A command is about to run inside the slot: pause the idle countdown so a
+  // long command is not evicted halfway through. Pair with endActivity.
+  beginActivity(runId: string) {
+    const holder = this.holders.get(runId)
+    if (!holder || holder.evicting) return
+    this.busy.add(runId)
+    clearTimeout(holder.idle)
+  }
+
+  // The command finished: resume the idle countdown from a full idle period.
+  endActivity(runId: string) {
+    if (!this.busy.delete(runId)) return
+    const holder = this.holders.get(runId)
+    if (holder && !holder.evicting) holder.idle = this.idleTimer(runId)
+  }
+
   // The run is over (or its sandbox is gone): free its slot and drop it from the queue.
   release(runId: string) {
+    this.busy.delete(runId)
     const holder = this.holders.get(runId)
     if (holder) {
       clearTimeout(holder.idle)
