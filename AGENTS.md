@@ -125,3 +125,6 @@ not query the database because Prisma Postgres bills per query).
 - The gate lives in this process's memory: run a single instance (or move the gate into Postgres before scaling out).
 - Caps (tier.ts, env-tunable): runs/day `FREE_RUNS_PER_DAY`=10, `TRIAL_RUNS_PER_DAY`=100; shell minutes/day
   `FREE_SANDBOX_MINUTES_PER_DAY`=10, `TRIAL_SANDBOX_MINUTES_PER_DAY`=30. The operator bearer key is uncapped.
+- Browser sessions bill per minute, so `sandbox_browse` sessions go through the same kind of gate
+  (`steelGate` in `agent-tools.ts`): `STEEL_SLOTS`=2 concurrent, idle release after `STEEL_IDLE_SECONDS`=60
+  (which also releases the Steel session), `STEEL_MAX_HOLD_SECONDS`=300, `STEEL_MAX_WAIT_SECONDS`=90.

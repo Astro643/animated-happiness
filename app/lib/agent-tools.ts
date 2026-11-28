@@ -13,7 +13,8 @@ import {
 } from "./tool-rules.ts";
 
 export { describeCall, requiresApproval };
-import type { PlanKind } from "./tier.ts";
+import { intFromEnv, type PlanKind } from "./tier.ts";
+import { SandboxGate } from "./sandbox-gate.ts";
 
 type Command = Steel.Command;
 type CommandResult = Steel.CommandResult;
@@ -274,8 +275,31 @@ async function runWebSearch(call: AgentToolCall): Promise<AgentToolResult> {
 }
 
 // Per-run Steel browser session. Sessions are released when the run finishes
-// (closeBrowserTab) or when they expire on Steel's side.
+// (closeBrowserTab), when the gate reclaims an idle slot, or when they expire
+// on Steel's side.
 const steelSessions = new Map<string, string>();
+
+// Browser sessions bill per minute, so concurrent sessions are capped like
+// sandboxes: a run holds a slot while its session lives, gives it up after an
+// idle gap (which also releases the session), and waiting runs are served
+// fairly. STEEL_SLOTS bounds the blast radius on a busy day.
+const steelGate = new SandboxGate({
+  slots: intFromEnv("STEEL_SLOTS", 2),
+  idleMs: intFromEnv("STEEL_IDLE_SECONDS", 60) * 1000,
+  maxHoldMs: intFromEnv("STEEL_MAX_HOLD_SECONDS", 300) * 1000,
+  maxWaitMs: intFromEnv("STEEL_MAX_WAIT_SECONDS", 90) * 1000,
+  evict: (runId) => releaseSteelSession(runId),
+});
+
+function releaseSteelSession(runId: string) {
+  const sessionId = steelSessions.get(runId);
+  steelSessions.delete(runId);
+  if (sessionId && process.env.STEEL_API_KEY) {
+    steelClient()
+      .sessions.release(sessionId)
+      .catch((error) => console.error("[steel] release failed:", error));
+  }
+}
 
 function steelClient() {
   const key = process.env.STEEL_API_KEY;
@@ -344,7 +368,7 @@ async function runCommandBatch(
   return res.results ?? [];
 }
 
-async function runBrowserTool(call: AgentToolCall, runId?: string): Promise<AgentToolResult> {
+async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: string): Promise<AgentToolResult> {
   const rawUrl = requiredString(call.arguments, "url", 2000);
   let url: URL;
   try {
@@ -358,12 +382,19 @@ async function runBrowserTool(call: AgentToolCall, runId?: string): Promise<Agen
   const instruction = optionalString(call.arguments, "instruction", 500);
   if (!runId) return { ok: false, output: "Browser tool requires a run context." };
 
+  const slot = await steelGate.acquire(runId, userId ?? runId);
+  if (!slot) {
+    return { ok: false, output: "The browser is busy — too many browsing tasks are running. Try again in a minute." };
+  }
+  const touch = () => steelGate.touch(runId);
+
   try {
     const client = steelClient();
     let sessionId: string;
     try {
       sessionId = await ensureSteelSession(runId);
     } catch (error) {
+      steelGate.release(runId);
       return { ok: false, output: clip(`Browser session failed: ${String((error as Error)?.message ?? error)}`, 2000) };
     }
 
@@ -371,11 +402,13 @@ async function runBrowserTool(call: AgentToolCall, runId?: string): Promise<Agen
     let nav: CommandResult[];
     try {
       nav = await runCommandBatch(client, sessionId, [{ command: "navigate", url: url.toString() }]);
+      touch();
     } catch (error) {
       // Session may have expired mid-run: drop it and retry once fresh.
       steelSessions.delete(runId);
       sessionId = await ensureSteelSession(runId);
       nav = await runCommandBatch(client, sessionId, [{ command: "navigate", url: url.toString() }]);
+      touch();
     }
     const navResult = nav[0];
     if (navResult && "ok" in navResult && navResult.ok === false) {
@@ -400,6 +433,7 @@ async function runBrowserTool(call: AgentToolCall, runId?: string): Promise<Agen
         for (const attempt of attempts) {
           try {
             const results = await runCommandBatch(client, sessionId, attempt);
+            touch();
             const first = results[0];
             if (first && "ok" in first && first.ok !== false) {
               acted = true;
@@ -415,6 +449,7 @@ async function runBrowserTool(call: AgentToolCall, runId?: string): Promise<Agen
     }
 
     const extracted = await runCommandBatch(client, sessionId, [{ command: "eval", script: EXTRACT_SCRIPT }]);
+    touch();
     const evalResult = extracted.find((r) => r.command === "eval") as { value?: unknown } | undefined;
     let page: { title?: string; url?: string; text?: string; links?: unknown } = {};
     try {
@@ -583,22 +618,17 @@ async function runExecTool(call: AgentToolCall, ctx?: AgentToolContext): Promise
   }
 }
 
-// Called when a run ends so the session registry does not grow forever and
-// Steel stops billing the session.
+// Called when a run ends so the session registry does not grow forever, the
+// gate slot is freed for the next run, and Steel stops billing the session.
 export function closeBrowserTab(runId: string) {
-  const sessionId = steelSessions.get(runId);
-  steelSessions.delete(runId);
-  if (sessionId && process.env.STEEL_API_KEY) {
-    steelClient()
-      .sessions.release(sessionId)
-      .catch((error) => console.error("[steel] release failed:", error));
-  }
+  steelGate.release(runId);
+  releaseSteelSession(runId);
 }
 
 export async function executeAgentTool(call: AgentToolCall, ctx?: AgentToolContext): Promise<AgentToolResult> {
   try {
     if (call.tool === "sandbox_web_search") return await runWebSearch(call);
-    if (call.tool === "sandbox_browse") return await runBrowserTool(call, ctx?.runId);
+    if (call.tool === "sandbox_browse") return await runBrowserTool(call, ctx?.runId, ctx?.userId);
     if (call.tool === "sandbox_exec") return await runExecTool(call, ctx);
     if (call.tool === "http_request") return await runHttpTool(call);
     return await runDiscordTool(call, ctx?.guildId);
