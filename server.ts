@@ -10,7 +10,7 @@ import { resumeRuns } from "./app/lib/runner.ts"
 import { assets } from "./app/assets.ts"
 import { router } from "./app/router.ts"
 
-// Brevo is required: fail before booting anything else if it is not configured.
+// Maileroo is required: fail before booting anything else if it is not configured.
 assertMailConfigured()
 
 const port = Number.parseInt(process.env.PORT ?? "", 10) || 5173

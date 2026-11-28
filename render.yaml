@@ -17,5 +17,5 @@ services:
       # (postgres://...@pooled.db.prisma.io:5432/postgres?sslmode=require):
       # DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL,
       # MSB_API_KEY + MSB_BACKEND=remote, STEEL_API_KEY,
-      # BREVO_API_KEY + BREVO_FROM,
+      # MAILEROO_API_KEY + MAILEROO_FROM,
       # GEMINI_API_KEY, DISCORD_TOKEN, DISCORD_APP_ID, DISCORD_APP_PUBLIC_KEY, AGENT_API_KEY (optional), DISCORD_GUILD_ID (optional, bearer API key only)

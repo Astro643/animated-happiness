@@ -90,7 +90,7 @@ export function PrivacyPage() {
             <b>Sandbox provider.</b> Shell commands run in an isolated environment provided by microsandbox.
           </li>
           <li>
-            <b>Brevo.</b> Your email address and the message are sent to our email provider to deliver verification
+            <b>Maileroo.</b> Your email address and the message are sent to our email provider to deliver verification
             and password-reset emails.
           </li>
           <li>

@@ -18,15 +18,15 @@ describe("escapeHtml", () => {
   })
 })
 
-describe("sending mail through Brevo", () => {
+describe("sending mail through Maileroo", () => {
   beforeEach(() => {
-    process.env.BREVO_API_KEY = "key"
-    process.env.BREVO_FROM = "Controller <hello@example.com>"
+    process.env.MAILEROO_API_KEY = "key"
+    process.env.MAILEROO_FROM = "Controller <hello@example.com>"
   })
   afterEach(() => {
     mock.restoreAll()
-    delete process.env.BREVO_API_KEY
-    delete process.env.BREVO_FROM
+    delete process.env.MAILEROO_API_KEY
+    delete process.env.MAILEROO_FROM
   })
 
   const capture = (res: Response) => {
@@ -40,27 +40,27 @@ describe("sending mail through Brevo", () => {
 
   it("is only configured when both settings exist", () => {
     assert.equal(mailConfigured(), true)
-    delete process.env.BREVO_FROM
+    delete process.env.MAILEROO_FROM
     assert.equal(mailConfigured(), false)
   })
 
   it("sends the right request, splitting 'Name <address>'", async () => {
-    const calls = capture(new Response("{}", { status: 201 }))
+    const calls = capture(new Response("{}", { status: 200 }))
     assert.equal(await sendMail({ to: "a@b.test", subject: "Hi", html: "<p>Hello</p>" }), true)
-    assert.equal(calls[0].url, "https://api.brevo.com/v3/smtp/email")
-    assert.equal((calls[0].init.headers as Record<string, string>)["api-key"], "key")
+    assert.equal(calls[0].url, "https://smtp.maileroo.com/api/v2/emails")
+    assert.equal((calls[0].init.headers as Record<string, string>)["X-Api-Key"], "key")
     const body = JSON.parse(String(calls[0].init.body))
-    assert.deepEqual(body.sender, { name: "Controller", email: "hello@example.com" })
-    assert.deepEqual(body.to, [{ email: "a@b.test" }])
-    assert.equal(body.htmlContent, "<p>Hello</p>")
-    assert.equal(body.textContent, "Hello")
+    assert.deepEqual(body.from, { address: "hello@example.com", display_name: "Controller" })
+    assert.deepEqual(body.to, { address: "a@b.test" })
+    assert.equal(body.html, "<p>Hello</p>")
+    assert.equal(body.plain, "Hello")
   })
 
   it("accepts a bare sender address", async () => {
-    process.env.BREVO_FROM = "hello@example.com"
+    process.env.MAILEROO_FROM = "hello@example.com"
     const calls = capture(new Response("{}"))
     await sendMail({ to: "a@b.test", subject: "Hi", html: "x" })
-    assert.deepEqual(JSON.parse(String(calls[0].init.body)).sender, { email: "hello@example.com" })
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)).from, { address: "hello@example.com" })
   })
 
   it("reports failure instead of throwing", async () => {
@@ -76,7 +76,7 @@ describe("sending mail through Brevo", () => {
   })
 
   it("skips quietly (and says so) when not configured", async () => {
-    delete process.env.BREVO_API_KEY
+    delete process.env.MAILEROO_API_KEY
     const warn = mock.method(console, "warn", () => {})
     const calls = capture(new Response("{}"))
     assert.equal(await sendMail({ to: "a@b.test", subject: "Hi", html: "x" }), false)
@@ -87,25 +87,25 @@ describe("sending mail through Brevo", () => {
 
 describe("assertMailConfigured (startup check)", () => {
   afterEach(() => {
-    delete process.env.BREVO_API_KEY
-    delete process.env.BREVO_FROM
+    delete process.env.MAILEROO_API_KEY
+    delete process.env.MAILEROO_FROM
   })
 
   it("passes when both settings exist", () => {
-    process.env.BREVO_API_KEY = "key"
-    process.env.BREVO_FROM = "Controller <hello@example.com>"
+    process.env.MAILEROO_API_KEY = "key"
+    process.env.MAILEROO_FROM = "Controller <hello@example.com>"
     assert.doesNotThrow(() => assertMailConfigured())
   })
 
   it("throws naming every missing setting", () => {
-    assert.throws(() => assertMailConfigured(), /BREVO_API_KEY and BREVO_FROM must be set/)
-    process.env.BREVO_API_KEY = "key"
-    assert.throws(() => assertMailConfigured(), /BREVO_FROM must be set/)
+    assert.throws(() => assertMailConfigured(), /MAILEROO_API_KEY and MAILEROO_FROM must be set/)
+    process.env.MAILEROO_API_KEY = "key"
+    assert.throws(() => assertMailConfigured(), /MAILEROO_FROM must be set/)
   })
 
   it("treats blank values as missing", () => {
-    process.env.BREVO_API_KEY = "  "
-    process.env.BREVO_FROM = "hello@example.com"
-    assert.throws(() => assertMailConfigured(), /BREVO_API_KEY must be set/)
+    process.env.MAILEROO_API_KEY = "  "
+    process.env.MAILEROO_FROM = "hello@example.com"
+    assert.throws(() => assertMailConfigured(), /MAILEROO_API_KEY must be set/)
   })
 })

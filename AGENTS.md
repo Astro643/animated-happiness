@@ -22,8 +22,8 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   `/dashboard` requires a session with `user.plan` and auto-opens it.
 - Auth: Better Auth (`app/lib/auth.ts`) — email+password, Postgres via `pg`
   Pool, `dash()` infra plugin for analytics. Email verification is sent after
-  plan selection (Brevo, `app/lib/mail.ts`) and enforced on dashboard + API.
-  `BREVO_API_KEY`/`BREVO_FROM` are required: `server.ts` calls `assertMailConfigured()` and crashes at startup without them; `/forgot` + `/reset-password`
+  plan selection (Maileroo, `app/lib/mail.ts`) and enforced on dashboard + API.
+  `MAILEROO_API_KEY`/`MAILEROO_FROM` are required: `server.ts` calls `assertMailConfigured()` and crashes at startup without them; `/forgot` + `/reset-password`
   handle password resets via emailed links. Signup is rate-limited to 3/IP/24h
   (`signup_attempts` table; only an HMAC of the IP is stored and rows are purged after 24h). Login/signup/plan/verify/forgot are native form
   posts; handler mounted at `/api/auth/*` in `server.ts`.
@@ -56,7 +56,7 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
 
 ## Env vars (see .env.example)
 
-`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `BREVO_API_KEY`, `BREVO_FROM`, `MSB_API_KEY`, `MSB_BACKEND`, `MSB_IMAGE` (optional), `STEEL_API_KEY`,
+`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `MAILEROO_API_KEY`, `MAILEROO_FROM`, `MSB_API_KEY`, `MSB_BACKEND`, `MSB_IMAGE` (optional), `STEEL_API_KEY`,
 `GEMINI_API_KEY` (or `GEMINI_API_KEYS`/`GEMINI_API_KEY_1..4`), `DISCORD_TOKEN`,
 `DISCORD_APP_ID`, `DISCORD_APP_PUBLIC_KEY`, optional `DISCORD_GUILD_ID` (bearer API key only), optional `AGENT_API_KEY`, `MODEL_*`, `PORT`, `NODE_ENV`.
 
