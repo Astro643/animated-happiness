@@ -212,6 +212,7 @@ export async function agentPreview(context: { request: Request }) {
     const kind = planKindOf(actor)
     const planKind = kind === "free" ? "free" : "full"
     const mode = routerMode()
+    console.log(`[router] preview: enabled=${routerEnabled()} mode=${mode} url=${process.env.ROUTER_URL ? "set" : "unset"}`)
 
     // Compact record of what Gemini decided, for router_shadow comparisons.
     const geminiSummary = (result: AgentPlan | { type: "answer"; answer: string }) =>
