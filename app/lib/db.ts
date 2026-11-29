@@ -137,6 +137,17 @@ const DDL = [
       created_at timestamptz NOT NULL DEFAULT now()
     )
   `,
+  `    CREATE TABLE IF NOT EXISTS router_shadow (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      user_id text,
+      prompt text NOT NULL,
+      router jsonb,
+      gemini jsonb,
+      led boolean NOT NULL DEFAULT false,
+      mode text NOT NULL DEFAULT 'shadow'
+    )
+  `,
 ]
 
 export async function initDb() {
@@ -374,5 +385,23 @@ export async function addSandboxSeconds(userId: string, seconds: number) {
   await db.exec(sql`
     INSERT INTO sandbox_usage (user_id, day, seconds) VALUES (${userId}, current_date, ${Math.max(0, Math.floor(seconds))})
     ON CONFLICT (user_id, day) DO UPDATE SET seconds = sandbox_usage.seconds + EXCLUDED.seconds
+  `)
+}
+
+// ---- Router shadow logging ----------------------------------------------------------------------------
+
+// One row per preview where the self-hosted router answered: what it proposed,
+// what Gemini proposed (when it ran), and whether the router led.
+export async function insertRouterShadow(entry: {
+  userId?: string | null
+  prompt: string
+  router: unknown
+  gemini: unknown
+  led: boolean
+  mode: string
+}) {
+  await db.exec(sql`
+    INSERT INTO router_shadow (user_id, prompt, router, gemini, led, mode)
+    VALUES (${entry.userId ?? null}, ${entry.prompt.slice(0, 5000)}, ${asJson(entry.router)}, ${asJson(entry.gemini)}, ${entry.led}, ${entry.mode})
   `)
 }

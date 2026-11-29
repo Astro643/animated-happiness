@@ -4,7 +4,16 @@ import { auth } from "../lib/auth.ts"
 import { mailConfigured } from "../lib/mail.ts"
 import { dailyRunLimit, effectivePlan, planKind } from "../lib/tier.ts"
 import { ping } from "../lib/store.ts"
-import { generateAgentPlan, parseAgentPlanInput } from "../lib/agent.ts"
+import { generateAgentPlan, parseAgentPlanInput, type AgentPlan } from "../lib/agent.ts"
+import {
+  routerClarification,
+  routerEnabled,
+  routerMayLead,
+  routerMode,
+  routerToAgentPlan,
+  routePrompt,
+  type RouterOutput,
+} from "../lib/router.ts"
 import { announceLink, discordConfigured, fetchBotGuild, inviteUrl, normalizeCode } from "../lib/discord.ts"
 import { PREMIUM_TOOLS, requiresApproval } from "../lib/agent-tools.ts"
 import { knowledgeFacts } from "../lib/knowledge.ts"
@@ -16,6 +25,7 @@ import {
   deleteDiscordConnection,
   discordLinkFor,
   getRun,
+  insertRouterShadow,
   listRecentRuns,
   OPERATOR_USER_ID,
   peekLinkCode,
@@ -197,31 +207,93 @@ export async function agentPreview(context: { request: Request }) {
     return Response.json({ detail: `prompt must be a non-empty string of at most ${MAX_PROMPT} characters` }, { status: 400 })
   }
   try {
+    const prompt = String(body.prompt).trim()
     const discordConnected = await hasDiscord(actor)
     const kind = planKindOf(actor)
-    const result = await generateAgentPlan(String(body.prompt).trim(), {
-      discordConnected,
-      plan: kind === "free" ? "free" : "full",
-    })
-    // The console expects {complete, agent_plan, steps, question}; the agent
-    // returns {type:"plan"|"answer"}. Map between the two contracts here.
-    if (result.type === "answer") {
-      return Response.json({ complete: false, incomplete: true, question: result.answer })
+    const planKind = kind === "free" ? "free" : "full"
+    const mode = routerMode()
+
+    // Compact record of what Gemini decided, for router_shadow comparisons.
+    const geminiSummary = (result: AgentPlan | { type: "answer"; answer: string }) =>
+      result.type === "plan"
+        ? { type: "plan", summary: result.summary, tools: result.steps.map((s) => s.tool) }
+        : { type: "answer" }
+    const logShadow = (router: RouterOutput | null, gemini: unknown, led: boolean) => {
+      if (!router) return
+      insertRouterShadow({
+        userId: userIdOf(actor) === OPERATOR_USER_ID ? null : userIdOf(actor),
+        prompt,
+        router,
+        gemini,
+        led,
+        mode,
+      }).catch((error) => console.error("router_shadow log failed:", error))
     }
-    return Response.json({
-      complete: true,
-      summary: result.summary,
-      steps: result.steps.map((step) => ({
-        label: step.label,
-        action: step.tool,
-        requires_confirmation: requiresApproval(step.tool, step.arguments),
-      })),
-      agent_plan: result,
-    })
+
+    // Lead mode: the self-hosted router decides first. It only leads on safe,
+    // unambiguous plans; everything else falls through to Gemini as usual.
+    if (routerEnabled() && mode === "lead") {
+      const routed = await routePrompt(prompt)
+      if (routed) {
+        const question = routerClarification(routed)
+        if (question) {
+          logShadow(routed, null, true)
+          return Response.json({
+            complete: false,
+            incomplete: true,
+            question,
+            answered_by: "Controller AI Agent",
+          })
+        }
+        if (routerMayLead(routed, { discordConnected, plan: planKind })) {
+          const plan = routerToAgentPlan(routed, prompt)
+          if (plan) {
+            logShadow(routed, null, true)
+            return agentPlanResponse(plan, "Controller AI Agent")
+          }
+        }
+      }
+      const result = await generateAgentPlan(prompt, { discordConnected, plan: planKind })
+      logShadow(routed, geminiSummary(result), false)
+      return agentPlanResponse(result)
+    }
+
+    // Shadow mode (default): Gemini decides as today; the router answers in the
+    // background and the comparison is logged — zero added latency.
+    const routerPromise = routerEnabled() ? routePrompt(prompt) : null
+    const result = await generateAgentPlan(prompt, { discordConnected, plan: planKind })
+    if (routerPromise) {
+      void routerPromise.then((routed) => logShadow(routed, geminiSummary(result), false))
+    }
+    return agentPlanResponse(result)
   } catch (error) {
     console.error("agent preview failed:", error)
     return Response.json({ detail: "Could not generate agent preview right now." }, { status: 503 })
   }
+}
+
+// The console expects {complete, agent_plan, steps, question}; the agent
+// returns {type:"plan"|"answer"}. Map between the two contracts here.
+// answeredBy marks plans/questions produced by the self-hosted router model.
+function agentPlanResponse(
+  result: AgentPlan | { type: "answer"; answer: string },
+  answeredBy?: string,
+) {
+  const mark = answeredBy ? { answered_by: answeredBy } : {}
+  if (result.type === "answer") {
+    return Response.json({ complete: false, incomplete: true, question: result.answer, ...mark })
+  }
+  return Response.json({
+    complete: true,
+    summary: result.summary,
+    steps: result.steps.map((step) => ({
+      label: step.label,
+      action: step.tool,
+      requires_confirmation: requiresApproval(step.tool, step.arguments),
+    })),
+    agent_plan: result,
+    ...mark,
+  })
 }
 
 export async function agentExecute(context: { request: Request }) {

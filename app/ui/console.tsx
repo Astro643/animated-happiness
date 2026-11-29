@@ -58,6 +58,7 @@ interface PreviewData {
   summary?: string
   steps?: { label?: string; action?: string; requires_confirmation?: boolean }[]
   agent_plan?: Record<string, unknown>
+  answered_by?: string
 }
 
 // Poll fast while a request is fresh, then back off. A long-running request does not need a call every 1.5s.
@@ -284,6 +285,7 @@ const paletteStyle = css({
   "& .cp-connect .cp-sub": { margin: "20px 0 0", fontSize: "13px", color: "var(--muted)" },
   "& .cp-connect .cp-sub a": { color: "var(--ink)", textDecoration: "underline", textUnderlineOffset: "3px" },
   "& .cp-preview": { padding: "18px 24px 24px" },
+  "& .cp-answered-by": { color: "var(--muted)", fontWeight: 400, fontSize: "12px" },
   "& .cp-preview-question": {
     margin: "0 0 14px",
     padding: "12px 14px",
@@ -972,7 +974,10 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     const incomplete = data.incomplete || !data.complete || !data.agent_plan
     return (
       <div class="cp-preview">
-        <h3 class="cp-label">Plan preview</h3>
+        <h3 class="cp-label">
+          Plan preview
+          {data.answered_by ? <small class="cp-answered-by">{` · ${data.answered_by}`}</small> : null}
+        </h3>
         {incomplete ? <p class="cp-preview-question">{data.question || "Can you clarify your request?"}</p> : null}
         {data.summary ? <p class="cp-preview-summary">{data.summary}</p> : null}
         <div class="cp-preview-steps">
