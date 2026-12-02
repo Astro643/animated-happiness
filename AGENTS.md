@@ -60,20 +60,40 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   (`runs`, Better Auth tables, `goal_kv`, `signup_attempts`) and
   `app/lib/store.ts` (kv). `purgeStale()` runs hourly + at boot: expired
   sessions/verification rows and finished runs older than 30 days.
-- Execution: microsandbox microVM per run (`app/lib/box.ts`, managed cloud via
-  `MSB_API_KEY`+`MSB_BACKEND=remote`); sandbox name persisted in `goal_kv` for
-  crash resume. Sandboxes are ephemeral by default (`MSB_EPHEMERAL`, required on
-  the provider's Free plan) with `MSB_IDLE_TIMEOUT_SECONDS`/`MSB_MAX_DURATION_SECONDS`
-  provider-side backstops. `sandbox_browse` uses steel.dev sessions (`STEEL_API_KEY`,
-  high-level commands API — no Playwright needed); `sandbox_exec` runs shell
-  commands in the same microVM (all plans; Free boxes are created with a deny-by-default egress policy). The box holds no secrets.
+- Execution: one sandbox per run (`app/lib/box.ts`), provider picked by
+  `SANDBOX_PROVIDER`: `modal` (default going forward; Modal Sandboxes via the
+  `modal` npm SDK in `app/lib/box-modal.ts`, needs `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`)
+  or microsandbox (`MSB_API_KEY`+`MSB_BACKEND=remote`). Sandbox name persisted in
+  `goal_kv` for crash resume either way. Free boxes get a deny-by-default egress
+  policy (`FREE_BOX_ALLOWED_DOMAINS` + built-ins). `sandbox_browse` uses steel.dev
+  sessions (`STEEL_API_KEY`); `sandbox_exec` runs shell commands in the same
+  sandbox (all plans). Every `sandbox_exec` command is syntax-checked (`bash -n`
+  via base64 probe) before it really runs. Runs whose plan includes
+  `sandbox_exec` warm the sandbox eagerly at run start (`warmRunBox`). The box
+  holds no secrets.
+- Agent model: the self-hosted Modal endpoint (`app/lib/modal-llm.ts`,
+  `MODAL_LLM_URL` + optional `MODAL_LLM_TIMEOUT_MS`) is the ONLY model
+  backend — plan, turn, and Console chat all call it, and there is no
+  hosted-LLM fallback: a cold start, timeout, or invalid JSON fails the
+  call. All llama-server calls send `response_format: json_object` unless
+  `MODAL_LLM_JSON_MODE=off`. Request routing, fastest first:
+  1. `app/lib/intent.ts` — multi-class TF-IDF intent classifier (12 labels,
+     verified identical to its sklearn source). Confident Discord intents go
+     to `app/lib/fastlane.ts`, which builds the plan in code (slot grammars +
+     live guild entity resolution, ~5ms, no model call); anything ambiguous
+     returns null and falls through.
+  2. `app/lib/gate.ts` — binary Discord/not gate (verified identical to its
+     sklearn source) routes Discord prompts to the optional specialist
+     (`SPECIALIST_LLM_URL`, 350M); any failure falls through to the main
+     model.
+  3. `modalGenerateJson` — the main model, last resort. Completed runs log
+     one `[trajectory]` JSONL line (steps + answer) for fine-tuning data.
 - Bot-facing JSON API also accepts `Authorization: Bearer $AGENT_API_KEY`.
 
 ## Env vars (see .env.example)
 
-`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `MAILEROO_API_KEY`, `MAILEROO_FROM`, `MSB_API_KEY`, `MSB_BACKEND`, `MSB_IMAGE` (optional), `STEEL_API_KEY`,
-`GEMINI_API_KEY` (or `GEMINI_API_KEYS`/`GEMINI_API_KEY_1..4`), `DISCORD_TOKEN`,
-`DISCORD_APP_ID`, `DISCORD_APP_PUBLIC_KEY`, optional `DISCORD_GUILD_ID` (bearer API key only), optional `AGENT_API_KEY`, `MODEL_*`, `PORT`, `NODE_ENV`.
+`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `MAILEROO_API_KEY`, `MAILEROO_FROM`, `MSB_API_KEY`, `MSB_BACKEND`, `MSB_IMAGE` (optional), `SANDBOX_PROVIDER`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `MODAL_SANDBOX_APP`, `MODAL_SANDBOX_IMAGE`, `MODAL_BOX_TIMEOUT_MS`, `MODAL_BOX_IDLE_MS`, `MODAL_LLM_URL` (required — the only model backend), `MODAL_LLM_TIMEOUT_MS`, `MODAL_LLM_JSON_MODE`, `SPECIALIST_LLM_URL` (optional), `STEEL_API_KEY`,
+`DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_APP_PUBLIC_KEY`, optional `DISCORD_GUILD_ID` (bearer API key only), optional `AGENT_API_KEY`, `PORT`, `NODE_ENV`.
 
 Deploy: `render.yaml` (Render web service, `npm ci` / `npm start`; health check is `/healthz`, which does
 not query the database because Prisma Postgres bills per query).
@@ -110,12 +130,10 @@ not query the database because Prisma Postgres bills per query).
   pass the database in (`LinkCodeStore`) instead of importing it.
 
 ## Models
-- `MODELS.decision` (gemini-decision-1) only *chooses* (next tool or `final`); it never writes. Its fallback chain is
-  `DECISION_FALLBACK_MODELS` (gemini-3.5-flash-lite → gemini-flash-lite-latest) via `askModel` (`decide.ts`) — never the
-  agent chain. `MODELS.agent` writes each step and the plan; its chain is the primary model → `FALLBACK_MODELS`
-  (gemini-3.8-flash → gemini-3.5-flash-lite → gemini-3.1-flash-lite). If every decision model is down or answers with
-  anything but an option, the agent model decides for itself. Startup logs any configured model your key cannot see
-  (`verifyModels`).
+- There is no hosted decision/agent model split anymore: the Modal endpoint
+  chooses the next tool (or `final`) and writes it in one JSON object per
+  turn. `app/lib/decide.ts` remains as a tested utility (parseChoice /
+  decideNext) but has no production caller.
 
 ## Shared sandbox and usage caps
 - The provider allows one sandbox at a time (`SANDBOX_SLOTS`), so runs take turns (`sandbox-gate.ts`): each run keeps its

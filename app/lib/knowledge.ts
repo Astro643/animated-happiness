@@ -1,8 +1,8 @@
-import { keyCount } from "./gemini.ts";
+import { modalLlmEnabled } from "./modal-llm.ts";
 
 const FACTS = [
-  "Product: Controller — agentic automation for Discord servers. Users sign in on the website, open the Console (button on every page, or Ctrl/⌘+K), and use it in two modes. Chat is for ordinary conversation and questions; if a request needs action, chat shows the plan right in the conversation with Run and Cancel buttons. Task is where people connect their Discord server (run /link in the server as someone with Manage Server, then enter the 6-letter code the bot gives, like DGF-GFJ), describe a task in plain language, review the plan preview, and press Run.",
-  "Agent flow: describe a goal -> the agent drafts a plan preview (or answers a question / asks for clarification) -> you press Run -> the agent works one tool step at a time, reading each result before choosing the next -> live status appears in the Console. A single run is capped at 12 steps.",
+  "Product: Controller — agentic automation for Discord servers. Users sign in on the website, open the Console (button on every page, or Ctrl/⌘+K), and use it in two modes. Chat is for ordinary conversation and questions; if a request needs action, chat shows the plan right in the conversation with Run and Cancel buttons. Task is where people connect their Discord server (run /link in the server as someone with Manage Server, then enter the 6-letter code the bot gives, like DGF-GFJ), describe a task in plain language, review the summary, and press Run.",
+  "Agent flow: describe a goal -> the agent drafts a summary (or answers a question / asks for clarification) -> you press Run -> the agent works one tool step at a time, reading each result before choosing the next -> live status appears in the Console. A single run is capped at 12 steps.",
   "Tools the agent can use: Discord server tools (inspect the server, create/rename/delete channels, create/rename/delete roles and edit role permissions, set or remove channel permission overwrites, list members, add or remove member roles, kick/ban/unban members, read and send messages), web search, HTTP requests, a shell in an isolated sandbox, and — on the Trial plan only — a headless browser. On the Free plan sandbox commands are limited to 30 seconds and the sandbox can only reach package registries and code hosts (npm, PyPI, GitHub, Debian/Ubuntu mirrors); on the Trial plan commands can run up to 120 seconds with open internet access. Discord tools only act on the one Discord server the person linked to their account.",
   "Approvals: these pause the run until the user approves or rejects them: deleting channels or roles, kicking/banning/unbanning members, changing role permissions or channel permission overwrites, adding or removing a member's role, and every HTTP request (the approval card shows the exact URL). The card text is generated from the real action, not written by the agent. Reading and sending messages, creating channels and roles, and renaming do not need approval. Pending approvals expire (and count as rejected) after 24 hours.",
   "Plans: Trial = full access for 30 days, claimable once per account, including browser automation. Free = core tools including a restricted sandbox shell (30-second commands, limited network), but no browser automation, and a daily run limit (10 runs per 24 hours by default). Users can switch plans at /plan; when a trial ends the plan resets and the user chooses again. There is no payment step.",
@@ -22,10 +22,8 @@ const FACTS = [
 ].join("\n");
 
 export function knowledgeFacts() {
-  const keys = keyCount();
-  const status =
-    keys > 0
-      ? `Live status: All systems operational (${keys} Gemini API key${keys === 1 ? "" : "s"} configured).`
-      : "Live status: DEGRADED — GEMINI_API_KEY is not configured, so AI features may fail right now.";
+  const status = modalLlmEnabled()
+    ? "Live status: All systems operational (self-hosted model endpoint configured)."
+    : "Live status: DEGRADED — MODAL_LLM_URL is not configured, so AI features will fail.";
   return `${FACTS}\n\n${status}`;
 }

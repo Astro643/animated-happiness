@@ -56,7 +56,6 @@ interface PreviewData {
   incomplete?: boolean
   question?: string
   summary?: string
-  steps?: { label?: string; action?: string; requires_confirmation?: boolean }[]
   agent_plan?: Record<string, unknown>
   answered_by?: string
 }
@@ -295,19 +294,6 @@ const paletteStyle = css({
     fontSize: "14px",
   },
   "& .cp-preview-summary": { color: "var(--muted)", fontSize: "14px", margin: "0 0 18px" },
-  "& .cp-preview-steps": { display: "flex", flexDirection: "column", gap: "8px" },
-  "& .cp-preview-step": {
-    display: "flex",
-    alignItems: "flex-start",
-    gap: "12px",
-    background: "var(--canvas)",
-    border: "1px solid var(--border-soft)",
-    borderRadius: "10px",
-    padding: "11px 14px",
-    fontSize: "14px",
-    lineHeight: 1.5,
-  },
-  "& .cp-preview-approval": { color: "var(--amber)", font: "500 11px var(--mono)" },
   "& .cp-preview-actions": { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "20px" },
   "& .cp-preview-btn": {
     font: "500 13px var(--sans)",
@@ -324,17 +310,6 @@ const paletteStyle = css({
     borderColor: "var(--emerald)",
   },
   "& .cp-preview-btn:disabled": { opacity: ".5", cursor: "progress" },
-  "& .cp-preview-num": {
-    flex: "none",
-    display: "grid",
-    placeItems: "center",
-    width: "23px",
-    height: "23px",
-    borderRadius: "7px",
-    background: "#E5E5E5",
-    color: "var(--ink)",
-    font: "700 12px var(--mono)",
-  },
   "& .cp-label": { margin: 0, padding: "14px 16px 8px", font: "500 13px var(--sans)", color: "var(--faint)", letterSpacing: "0" },
   "& .cp-row": {
     display: "grid",
@@ -975,26 +950,11 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     return (
       <div class="cp-preview">
         <h3 class="cp-label">
-          Plan preview
+          Summary
           {data.answered_by ? <small class="cp-answered-by">{` · ${data.answered_by}`}</small> : null}
         </h3>
         {incomplete ? <p class="cp-preview-question">{data.question || "Can you clarify your request?"}</p> : null}
         {data.summary ? <p class="cp-preview-summary">{data.summary}</p> : null}
-        <div class="cp-preview-steps">
-          {data.steps?.length ? (
-            data.steps.map((step, index) => (
-              <div class="cp-preview-step" key={index}>
-                <span class="cp-preview-num">{String(index + 1)}</span>
-                <span>
-                  {step.label || step.action || "Step"}
-                  {step.requires_confirmation ? <small class="cp-preview-approval">{" · approval required"}</small> : null}
-                </span>
-              </div>
-            ))
-          ) : (
-            <p class="cp-preview-summary">No steps generated.</p>
-          )}
-        </div>
         <div class="cp-preview-actions">
           <button class="cp-preview-btn" type="button" mix={on("click", clearPreview)}>
             Cancel

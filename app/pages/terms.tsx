@@ -52,7 +52,7 @@ export function TermsPage() {
         <ul>
           <li>You are responsible for the goals you submit, the steps you approve, and what they do to your server and its members.</li>
           <li>Some actions cannot be undone, including deleting channels and roles and removing members. Cancelling a request does not undo steps that already ran.</li>
-          <li>The AI can misunderstand a request or make mistakes. Read the plan preview, review every approval prompt, and check the results.</li>
+          <li>The AI can misunderstand a request or make mistakes. Read the summary, review every approval prompt, and check the results.</li>
           <li>The agent reads web pages, messages and other outside content that it does not control. Treat anything it reports from such sources with care.</li>
         </ul>
 

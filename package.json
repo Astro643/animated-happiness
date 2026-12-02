@@ -19,6 +19,7 @@
     "@better-auth/infra": "^0.4.31",
     "better-auth": "^1.7.27",
     "microsandbox": "^0.8.2",
+    "modal": "^0.11.2",
     "pg": "^8.23.1",
     "remix": "^3.3.0",
     "steel-sdk": "^0.23.0"

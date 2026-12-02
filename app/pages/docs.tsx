@@ -40,7 +40,7 @@ export function DocsPage() {
         <p>
           Controller turns plain-language goals into actions on your server. Create an account, pick a plan, verify your
           email if asked, and open the Console (the "Open Console" button on any page, or Ctrl/⌘+K). Describe a goal,
-          review the plan preview, and press Run.
+          review the summary, and press Run.
         </p>
         <p>If you need help, switch the Console to Chat mode and ask.</p>
 

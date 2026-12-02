@@ -617,6 +617,23 @@ async function runExecTool(call: AgentToolCall, ctx?: AgentToolContext): Promise
   const timeoutSeconds = free ? Math.min(requested, FREE_EXEC_TIMEOUT_SECONDS) : requested;
   if (!runId) return { ok: false, output: "Exec tool requires a run context." };
   try {
+    // Safety precheck: parse the command inside the run's sandbox without
+    // executing it (base64 avoids quoting issues). A malformed command fails
+    // fast with feedback instead of running something unintended.
+    const probe = `printf '%s' '${Buffer.from(command, "utf8").toString("base64")}' | base64 -d | bash -n`;
+    const check = await execInRunBox(
+      runId,
+      ctx?.userId ?? runId,
+      ctx?.plan ?? (free ? "free" : "trial"),
+      probe,
+      10_000,
+    );
+    if (!check.ok) {
+      return {
+        ok: false,
+        output: `Command failed a safety syntax check and was NOT executed:\n${clip(check.output, 1500)}\nFix the command and try again.`,
+      };
+    }
     return await execInRunBox(runId, ctx?.userId ?? runId, ctx?.plan ?? (free ? "free" : "trial"), command, timeoutSeconds * 1000);
   } catch (error) {
     return { ok: false, output: clip(`Exec failed: ${String((error as Error)?.message ?? error)}`, 2000) };

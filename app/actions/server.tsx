@@ -15,9 +15,10 @@ import {
   type RouterOutput,
 } from "../lib/router.ts"
 import { announceLink, discordConfigured, fetchBotGuild, inviteUrl, normalizeCode } from "../lib/discord.ts"
-import { PREMIUM_TOOLS, requiresApproval } from "../lib/agent-tools.ts"
+import { PREMIUM_TOOLS } from "../lib/agent-tools.ts"
 import { knowledgeFacts } from "../lib/knowledge.ts"
-import { generateJson, keyCount, MODELS } from "../lib/gemini.ts"
+import { modalGenerateJson, modalLlmEnabled } from "../lib/modal-llm.ts"
+import { fetchGuildEntities } from "../lib/fastlane.ts"
 import {
   consumeLinkCode,
   countRecentRuns,
@@ -209,6 +210,14 @@ export async function agentPreview(context: { request: Request }) {
   try {
     const prompt = String(body.prompt).trim()
     const discordConnected = await hasDiscord(actor)
+    const guildId = discordConnected
+      ? (await discordLinkFor(userIdOf(actor)).catch(() => null))?.guild_id ?? null
+      : null
+    const planOpts = {
+      discordConnected,
+      plan: planKindOf(actor) === "free" ? ("free" as const) : ("full" as const),
+      guildEntities: guildId ? () => fetchGuildEntities(guildId) : undefined,
+    }
     const kind = planKindOf(actor)
     const planKind = kind === "free" ? "free" : "full"
     const mode = routerMode()
@@ -254,7 +263,7 @@ export async function agentPreview(context: { request: Request }) {
           }
         }
       }
-      const result = await generateAgentPlan(prompt, { discordConnected, plan: planKind })
+      const result = await generateAgentPlan(prompt, planOpts)
       logShadow(routed, geminiSummary(result), false)
       return agentPlanResponse(result)
     }
@@ -262,7 +271,7 @@ export async function agentPreview(context: { request: Request }) {
     // Shadow mode (default): Gemini decides as today; the router answers in the
     // background and the comparison is logged — zero added latency.
     const routerPromise = routerEnabled() ? routePrompt(prompt) : null
-    const result = await generateAgentPlan(prompt, { discordConnected, plan: planKind })
+    const result = await generateAgentPlan(prompt, planOpts)
     if (routerPromise) {
       void routerPromise.then((routed) => logShadow(routed, geminiSummary(result), false))
     }
@@ -273,8 +282,9 @@ export async function agentPreview(context: { request: Request }) {
   }
 }
 
-// The console expects {complete, agent_plan, steps, question}; the agent
-// returns {type:"plan"|"answer"}. Map between the two contracts here.
+// The console expects {complete, agent_plan, question}; the agent returns
+// {type:"plan"|"answer"}. Map between the two contracts here — only the
+// summary is shown to the user; the full plan travels inside agent_plan.
 // answeredBy marks plans/questions produced by the self-hosted router model.
 function agentPlanResponse(
   result: AgentPlan | { type: "answer"; answer: string },
@@ -287,11 +297,6 @@ function agentPlanResponse(
   return Response.json({
     complete: true,
     summary: result.summary,
-    steps: result.steps.map((step) => ({
-      label: step.label,
-      action: step.tool,
-      requires_confirmation: requiresApproval(step.tool, step.arguments),
-    })),
     agent_plan: result,
     ...mark,
   })
@@ -397,8 +402,8 @@ export async function systemStatus(): Promise<SystemStatus> {
     } catch {
       dbUp = false
     }
-    const keys = keyCount()
-    const ok = dbUp && keys > 0
+    const llmUp = modalLlmEnabled()
+    const ok = dbUp && llmUp
     const value: SystemStatus = {
       overall: ok ? "operational" : "degraded",
       label: ok ? "All systems operational" : "Degraded — some services are impaired",
@@ -416,8 +421,8 @@ export async function systemStatus(): Promise<SystemStatus> {
         },
         {
           name: "AI models",
-          detail: keys > 0 ? `${keys} Gemini key${keys === 1 ? "" : "s"} configured` : "No Gemini API key configured",
-          status: keys > 0 ? "operational" : "outage",
+          detail: llmUp ? "Self-hosted model endpoint configured" : "MODAL_LLM_URL is not configured",
+          status: llmUp ? "operational" : "outage",
         },
       ],
     }
@@ -506,8 +511,8 @@ export async function consoleChat(context: { request: Request }) {
       : "Trial — every tool is available, including the headless browser and open sandbox network"
 
   try {
-    const out = await generateJson<{ reply?: unknown; task?: unknown }>(
-      MODELS.support,
+    if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured")
+    const out = await modalGenerateJson<{ reply?: unknown; task?: unknown }>(
       JSON.stringify({ conversation: history, message }),
       CHAT_SYSTEM(discord, plan),
     )

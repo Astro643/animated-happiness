@@ -1,12 +1,12 @@
-import { decideNext, nextStepNote } from "./decide.ts";
-import { askModel, DECISION_FALLBACK_MODELS, generateJson, MODELS } from "./gemini.ts";
+import { isDiscordPrompt } from "./gate.ts";
+import { classifyIntent } from "./intent.ts";
+import { FASTLANE_INTENTS, HAS_CONJUNCTION, fastlaneThreshold, fastLanePlan, type GuildEntities } from "./fastlane.ts";
+import { modalGenerateJson, modalLlmEnabled, specialistGenerateJson, specialistLlmEnabled } from "./modal-llm.ts";
 import { knowledgeFacts } from "./knowledge.ts";
 import {
   AGENT_TOOL_GUIDE,
   MAX_TOOL_CALLS,
   parseAgentToolCall,
-  PREMIUM_TOOLS,
-  TOOL_NAMES,
   type AgentToolCall,
 } from "./agent-tools.ts";
 
@@ -96,14 +96,54 @@ function parseAgentTurn(input: unknown): AgentTurn | null {
   return null;
 }
 
+// The self-hosted Modal model is the only agent backend; a cold start,
+// timeout, or malformed response fails the call rather than silently
+// downgrading to a different model.
 async function generateValidated<T>(
   prompt: string,
   system: string,
   parse: (value: unknown) => T | null,
 ): Promise<T> {
-  const response = parse(await generateJson<unknown>(MODELS.agent, prompt, system));
-  if (!response) throw new Error(`Gemini ${MODELS.agent} returned an invalid agent response`);
-  return response;
+  if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured");
+  const parsed = parse(await modalGenerateJson<unknown>(prompt, system));
+  if (!parsed) throw new Error("agent model returned an invalid response");
+  return parsed;
+}
+
+// The Discord specialist (SPECIALIST_LLM_URL, gated by app/lib/gate.ts) gets
+// one shot at Discord-domain prompts first; every failure — defer, malformed
+// JSON, wrong shape, timeout — falls through to the main chain, so it can
+// only ever help, never break a run.
+async function trySpecialist<T>(
+  prompt: string,
+  system: string,
+  gateText: string,
+  parse: (value: unknown) => T | null,
+): Promise<T | null> {
+  if (!specialistLlmEnabled() || !isDiscordPrompt(gateText)) return null;
+  try {
+    const parsed = parse(await specialistGenerateJson<unknown>(prompt, system));
+    if (parsed) return parsed;
+    console.warn("[specialist-llm] unusable response; using main model");
+  } catch (error) {
+    console.warn("[specialist-llm] request failed; using main model:", error);
+  }
+  return null;
+}
+
+function lastUserText(messages: AgentMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "user") continue;
+    const content = messages[i].content;
+    try {
+      const inner = JSON.parse(content) as { prompt?: unknown };
+      if (inner && typeof inner.prompt === "string") return inner.prompt;
+    } catch {
+      // not JSON — use the raw content below
+    }
+    return content;
+  }
+  return "";
 }
 
 const NO_DISCORD_NOTE = `\n\nNo Discord server is connected for this user, so never plan discord_* tools. If the request needs Discord, return an answer telling them to open the Task tab, run /link in their server and enter the code it gives them.`;
@@ -117,29 +157,46 @@ const PLAN_NOTE = (plan?: "free" | "full") =>
 
 export async function generateAgentPlan(
   prompt: string,
-  opts?: { discordConnected?: boolean; plan?: "free" | "full" },
+  opts?: { discordConnected?: boolean; plan?: "free" | "full"; guildEntities?: () => Promise<GuildEntities | null> },
 ): Promise<AgentPlan | { type: "answer"; answer: string }> {
   if (!prompt.trim() || prompt.length > 5000) throw new Error("prompt must be between 1 and 5000 characters");
+  // Deterministic fast lane first: high-confidence intents with clean slots
+  // become a plan in code — no model call, no hallucinated IDs.
+  const intent = classifyIntent(prompt);
+  // Multi-step attempts: any Discord-ish prompt with a conjunction gets a
+  // clause-split shot — each fragment self-classifies, so the top-level
+  // label/confidence doesn't matter. discord_other also qualifies alone.
+  const fastlaneCandidate =
+    (FASTLANE_INTENTS.has(intent.label) && intent.confidence >= fastlaneThreshold(intent.label)) ||
+    intent.label === "discord_other" ||
+    (HAS_CONJUNCTION.test(prompt) && isDiscordPrompt(prompt));
+  if (fastlaneCandidate && opts?.guildEntities) {
+    const fast = await fastLanePlan(prompt, intent.label, intent.confidence, await opts.guildEntities());
+    if (fast) return fast;
+  }
   const request = JSON.stringify({ prompt });
   let system = AGENT_PLAN_SYSTEM + PLAN_NOTE(opts?.plan);
   if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
+  const specialist = await trySpecialist(request, system, prompt, parseAgentPlan);
+  if (specialist) return specialist.type === "plan" ? { ...specialist, prompt } : specialist;
   const response = await generateValidated(request, system, parseAgentPlan);
   return response.type === "plan" ? { ...response, prompt } : response;
 }
 
-// One agent turn, in two steps. The decision model only chooses what happens next (a tool, or the final answer),
-// with its own small fallback chain. The general agent model then writes that step. If every decision model is
-// unavailable or answers badly, the agent model decides for itself, so a turn never depends on them.
+// One agent turn in a single call: the model chooses the next tool or the
+// final answer and writes it in the same JSON object.
 export async function generateAgentTurn(
   messages: AgentMessage[],
   opts?: { plan?: "free" | "full" },
 ): Promise<AgentTurn> {
   const prompt = JSON.stringify({ conversation: messages });
-  const options = opts?.plan === "free" ? TOOL_NAMES.filter((name) => !PREMIUM_TOOLS.has(name)) : TOOL_NAMES;
-  const next = await decideNext(prompt, options, (p, s) => askModel(MODELS.decision, p, s, DECISION_FALLBACK_MODELS));
   let system = AGENT_TURN_SYSTEM + PLAN_NOTE(opts?.plan);
-  if (next) system += `\n\n${nextStepNote(next)}`;
-  const response = parseAgentTurn(await generateJson<unknown>(MODELS.agent, prompt, system));
-  if (!response) throw new Error(`Gemini ${MODELS.agent} returned an invalid agent turn`);
+
+  const specialist = await trySpecialist(prompt, system, lastUserText(messages), parseAgentTurn);
+  if (specialist) return specialist;
+
+  if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured");
+  const response = parseAgentTurn(await modalGenerateJson<unknown>(prompt, system));
+  if (!response) throw new Error("agent model returned an invalid agent turn");
   return response;
 }

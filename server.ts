@@ -3,7 +3,6 @@ import { createRequestListener } from "remix/node-fetch-server"
 
 import { auth } from "./app/lib/auth.ts"
 import { registerDiscordCommands } from "./app/lib/discord.ts"
-import { verifyModels } from "./app/lib/gemini.ts"
 import { assertMailConfigured } from "./app/lib/mail.ts"
 import { expireTrials, initDb, pool, purgeStale } from "./app/lib/db.ts"
 import { resumeRuns } from "./app/lib/runner.ts"
@@ -38,7 +37,6 @@ async function boot() {
   console.error("[boot] giving up on database init; auth and runs will fail until restart")
 }
 void boot()
-void verifyModels()
 if (process.env.NODE_ENV === "production") {
   const operatorKey = process.env.AGENT_API_KEY
   if (operatorKey && operatorKey.length < 24) console.warn("[security] AGENT_API_KEY is short; use at least 24 random characters.")

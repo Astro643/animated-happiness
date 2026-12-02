@@ -9,7 +9,7 @@ import {
   type AgentToolResult,
 } from "./agent-tools.ts"
 import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan } from "./agent.ts"
-import { endRunBox } from "./box.ts"
+import { endRunBox, warmRunBox } from "./box.ts"
 import { effectivePlan, planKind } from "./tier.ts"
 
 // While a run waits for an approval, approve/cancel requests wake it immediately (see `waiters`). This poll is only
@@ -171,6 +171,13 @@ async function runAgent(runId: string) {
   }
 
   try {
+    // Eager sandbox: when the plan touches the shell, create the run's sandbox
+    // now so the first command (and any simulation) finds a warm box. The gate
+    // still applies, and the idle timeout reaps it if the run never execs.
+    if (plan.steps.some((step) => step.tool === "sandbox_exec")) {
+      await warmRunBox(runId, { restrictEgress: isFree, userId: run.user_id })
+    }
+
     // A pending approval survives restarts: resolve it before generating turns.
     // awaitApproval returns an existing decision immediately, so a call that was
     // approved but not yet executed still runs exactly once.
@@ -224,6 +231,22 @@ async function runAgent(runId: string) {
       }
       await saveRunState(runId, state)
     }
+
+    // One JSONL row per finished run: real trajectories are the training data
+    // for the self-hosted model, so log them even when runs end early.
+    console.log(
+      `[trajectory] ${JSON.stringify({
+        type: "agent_trajectory",
+        runId,
+        userId: run.user_id,
+        tier,
+        prompt: plan.prompt,
+        summary: plan.summary,
+        steps: state.steps,
+        answer: state.answer || null,
+        backend: "modal",
+      })}`,
+    )
 
     await finishRun(runId, "completed", {
       prompt: plan.prompt,

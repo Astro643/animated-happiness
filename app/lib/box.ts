@@ -1,5 +1,13 @@
 import { Destination, NetworkPolicy, Rule, Sandbox } from "microsandbox"
+import type { Sandbox as ModalSandbox } from "modal"
 
+import {
+  modalCreateSandbox,
+  modalExec,
+  modalFindRunning,
+  modalSandboxEnabled,
+  modalTerminate,
+} from "./box-modal.ts"
 import { addSandboxSeconds, sandboxSecondsToday } from "./db.ts"
 import { SandboxGate } from "./sandbox-gate.ts"
 import { kvDel, kvGet, kvSet } from "./store.ts"
@@ -25,7 +33,7 @@ export interface BoxRunResult {
 interface RunBox {
   id: string
   name: string
-  sandbox: Sandbox
+  sandbox: Sandbox | ModalSandbox
   // True when this run had a sandbox earlier that was taken away, so files from earlier commands are gone.
   reset: boolean
 }
@@ -70,10 +78,11 @@ interface BoxOptions {
 
 const clip = (s: string, max = 6000) => (s.length > max ? s.slice(0, max) + "…" : s)
 
-// One persistent microVM per run, used by the sandbox_exec tool. The sandbox
-// name is stored in Postgres so a restarted process can re-attach to it via
-// Sandbox.getRunning. The box holds no secrets. The network policy is fixed when the box is first created.
+// One persistent sandbox per run, used by the sandbox_exec tool. The sandbox
+// name is stored in Postgres so a restarted process can re-attach to it. The
+// box holds no secrets. The network policy is fixed when the box is first created.
 async function getOrCreateBox(runId: string, opts?: BoxOptions): Promise<RunBox> {
+  if (modalSandboxEnabled()) return getOrCreateModalBox(runId, opts)
   const name = BOX_NAME(runId)
   const stored = await kvGet<string>(BOX_KEY(runId))
   const lookup = stored ?? name
@@ -105,9 +114,39 @@ async function getOrCreateBox(runId: string, opts?: BoxOptions): Promise<RunBox>
   return { id: sandbox.id, name: sandbox.name, sandbox, reset }
 }
 
+// Modal backend: same lifecycle as the microsandbox path, different provider.
+// Modal creates sandboxes in ~0.1s and allows concurrency, so the stored name +
+// fromName lookup covers both re-attach after restart and re-attach after the
+// provider-side idle timeout reaped the box.
+async function getOrCreateModalBox(runId: string, opts?: BoxOptions): Promise<RunBox> {
+  const name = BOX_NAME(runId)
+  const stored = await kvGet<string>(BOX_KEY(runId))
+  const lookup = stored ?? name
+  const existing = await modalFindRunning(lookup)
+  if (existing) {
+    hadBox.add(runId)
+    return { id: existing.sandboxId, name: lookup, sandbox: existing, reset: false }
+  }
+
+  const reset = hadBox.has(runId)
+  const sandbox = await modalCreateSandbox(name, {
+    allowlist: opts?.restrictEgress
+      ? [...FREE_EGRESS_SUFFIXES, ...extraEgress]
+      : undefined,
+    runTag: runId.slice(0, 8),
+  })
+  hadBox.add(runId)
+  await kvSet(BOX_KEY(runId), name)
+  return { id: sandbox.sandboxId, name, sandbox, reset }
+}
+
 async function runBoxCommand(box: RunBox, command: string, timeoutMs = STEP_TIMEOUT_MS): Promise<BoxRunResult> {
   try {
-    const out = await box.sandbox.execWith("/bin/sh", (b) =>
+    if (modalSandboxEnabled()) {
+      const out = await modalExec(box.sandbox as ModalSandbox, command, timeoutMs)
+      return { ok: out.ok, output: clip(out.output || (out.ok ? "" : "Command failed.")) }
+    }
+    const out = await (box.sandbox as Sandbox).execWith("/bin/sh", (b) =>
       b.args(["-c", command]).timeoutMilliseconds(timeoutMs).stdinNull(),
     )
     const output = clip([out.stdout(), out.stderr()].filter(Boolean).join("\n") || (out.success ? "" : "Command failed."))
@@ -121,6 +160,10 @@ async function deleteRunBox(runId: string) {
   const name = await kvGet<string>(BOX_KEY(runId))
   if (!name) return
   await kvDel(BOX_KEY(runId)).catch(() => {})
+  if (modalSandboxEnabled()) {
+    await modalTerminate(name)
+    return
+  }
   try {
     const sandbox = await Sandbox.get(name)
     await sandbox.stop().catch(() => {})
@@ -197,4 +240,26 @@ export async function endRunBox(runId: string) {
   hadBox.delete(runId)
   await deleteRunBox(runId)
   sandboxGate.release(runId)
+}
+
+// Eagerly create the run's sandbox at run start so the first sandbox_exec (and
+// any plan simulation) finds a warm box instead of paying create latency.
+// Acquires the gate like a command would; the holder's normal idle timeout
+// still applies, so a run that never touches the shell does not pin the slot.
+export async function warmRunBox(
+  runId: string,
+  opts?: BoxOptions & { userId?: string },
+) {
+  try {
+    if (!(await sandboxGate.acquire(runId, opts?.userId ?? runId))) return
+    sandboxGate.beginActivity(runId)
+    try {
+      await getOrCreateBox(runId, opts)
+    } finally {
+      sandboxGate.endActivity(runId)
+    }
+    sandboxGate.touch(runId)
+  } catch (error) {
+    console.warn("[box] warm-up failed:", error)
+  }
 }
